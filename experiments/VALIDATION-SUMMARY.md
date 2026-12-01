@@ -19,9 +19,23 @@ PR #4 於 2026-12-01 合併至 `main`，合併 commit 為 `a659863`，驗收 tag
 | uv 鎖檔與環境 | 通過。`uv lock --check`、`uv sync --locked` 與 `uv run --locked python --version` 均於離線模式完成，Python 版本為 `3.12.12`。 |
 | 目錄與文件 | 通過。確認六個 baseline 檔案、文件相對連結，以及 Q1 固定問題的結構化答案與來源範例。 |
 
-本次驗收涵蓋 uv 空專案及文件。兩端啟動、HTTPS 往返、CAS 連線、排程與結果回寫的實作及端對端驗證留待 `python-implementation`。 [Baseline README](../poc/viya-cron/README.md) · [HTTPS 往返範例](../poc/viya-cron/https-contract.md)
+Baseline 驗收涵蓋 uv 專案骨架及文件。後續 CAS 設定、連線及表格讀寫的驗收見下節。 [Viya Cron README](../poc/viya-cron/README.md) · [HTTPS 往返範例](../poc/viya-cron/https-contract.md)
 
 PR #5 於 2026-12-01 合併至 `main`，合併提交為 `865bcec`，baseline tag 為 `viya-cron-baseline-v0.1.0`。 [PR #5](https://github.com/dawning-data-app/ollama-windows-poc/pull/5)
+
+## SAS Viya Cron CAS E2E
+
+PR #6 至 #8 已依序合併 CAS 設定、連線 Provider 與表格 Gateway。PR #9 的正式手動入口使用這些介面，在一個 CAS session 驗證登入、暫存表讀寫和清理。 [設定 PR #6](https://github.com/dawning-data-app/ollama-windows-poc/pull/6) · [連線 PR #7](https://github.com/dawning-data-app/ollama-windows-poc/pull/7) · [表格 PR #8](https://github.com/dawning-data-app/ollama-windows-poc/pull/8)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 離線驗證 | 通過。從 `poc/viya-cron/` 執行鎖定版 `unittest` 回歸套件，52 項測試通過。 |
+| 實機首輪 | 2026-12-01 15:51:04（UTC+8）回傳退出碼 `3`。session 建立與清理未確認，`serverStatus`、寫入及讀回均未執行。 |
+| 實機重試 | 2026-12-01 15:57:52（UTC+8）通過，退出碼 `0`。透過指定 HTTPS `55232` 端點連線，在同一 session 取得 `serverStatus` 成功結果，於 `CASUSER` 寫入兩筆合成資料，完整讀回比對並確認清理。 |
+
+實機執行版本為 `6089589`，使用 CPython 3.12.12 與 SWAT 1.17.2。重試的 session 暫存表為 `e2e_50c2ec81f76e44adb84f0b9d`。PR #9 於 2026-12-01 合併至 `main`，合併提交為 `7126dae`，驗收 tag 為 `viya-cron-cas-e2e-v0.1.0`。 [手動驗收操作說明](../poc/viya-cron/README.md#手動驗收-cas-登入與暫存表) · [PR #9](https://github.com/dawning-data-app/ollama-windows-poc/pull/9)
+
+Viya Job 與 Windows LLM 的 HTTPS 往返、排程與業務結果回寫仍待端對端驗證。
 
 ## Local Excel POC
 

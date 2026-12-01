@@ -23,4 +23,6 @@
 
 ## SAS Viya Cron POC
 
-uv baseline 已通過離線驗收，包含固定 Python `3.12.12` 的空專案、目錄骨架與 HTTPS 往返範例。PR #5 已合併至 `main`，合併提交為 `865bcec`，標記為 `viya-cron-baseline-v0.1.0`。兩端程式、CAS 連線、排程與回寫留待 `python-implementation`。 [Baseline README](../poc/viya-cron/README.md) · [PR #5](https://github.com/dawning-data-app/ollama-windows-poc/pull/5)
+uv baseline 已通過離線驗收，包含固定 Python `3.12.12` 的 uv 專案骨架與 HTTPS 往返範例。PR #5 已合併至 `main`，合併提交為 `865bcec`，標記為 `viya-cron-baseline-v0.1.0`。 [PR #5](https://github.com/dawning-data-app/ollama-windows-poc/pull/5)
+
+PR #6 至 #8 依序合併 CAS 設定、連線 Provider 與表格 Gateway。PR #9 的手動入口已在 `CASUSER` 實機驗證同一個 session 的登入、合成暫存表讀寫比對與清理。PR #9 已合併至 `main`，合併提交為 `7126dae`，標記為 `viya-cron-cas-e2e-v0.1.0`。 [Viya Cron 操作說明](../poc/viya-cron/README.md) · [CAS E2E 驗證摘要](VALIDATION-SUMMARY.md#sas-viya-cron-cas-e2e) · [PR #9](https://github.com/dawning-data-app/ollama-windows-poc/pull/9)
