@@ -16,7 +16,7 @@
 
 ## 環境與前置條件
 
-使用原生 CPython 3.12.12、uv 0.9.2 及 `uv.lock` 中的 SAS 官方 SWAT 1.17.2 原始碼。`config/.env` 需要 `VIYA_CAS_URL`、`VIYA_CAS_AUTH=password`、`VIYA_CAS_USER` 及 `CAS_CLIENT_SSL_CA_LIST`。CA 路徑以輸入根目錄解析，實體 PEM 需位於該根目錄的 `security/pems/`。使用者已確認部署採 HTTPS 根路徑，URL 未帶埠號時使用 443。帶有部署前綴和埠號的 HTTPS URL 亦可使用。
+使用原生 CPython 3.12.12、uv 0.9.2 及 `uv.lock` 中的 SAS 官方 SWAT 1.17.2 原始碼。`config/.env` 需要 `VIYA_CAS_URL`、`VIYA_CAS_AUTH=password`、`VIYA_CAS_USER` 及 `CAS_CLIENT_SSL_CA_LIST`。CA 路徑以輸入根目錄解析，實體 PEM 需位於該根目錄的 `security/pems/`。本次驗收使用指定 CAS 的 HTTPS `55232` 與其對應 CA PEM。重現時請在 `VIYA_CAS_URL` 明確指定此埠號。
 
 | 欄位 | E011 實作契約 |
 |---|---|
@@ -50,7 +50,7 @@ uv sync --locked --no-python-downloads --python "$E011_PYTHON" --no-dev
 
 ## 是否成功
 
-真實 CAS 實驗狀態為 **未執行**，驗收尚未完成。2026-11-30 的本機預檢已通過設定與 PEM 檢查，在 `hidden_terminal_required` 停止，未送出登入請求。
+**TC-03 通過，E011 真實登入驗收完成。** 2026-12-01 10:43:33（UTC+8），操作者在 Mac 終端以 E011 的鎖定 venv 登入指定 CAS。探針建立新 session，在同一 session 執行 `builtins.serverStatus()` 取得 `severity == 0`，並確認 session 已清理。
 
 ## 結果與證據
 
@@ -58,8 +58,32 @@ uv sync --locked --no-python-downloads --python "$E011_PYTHON" --no-dev
 |---|---|
 | TC-01 | 通過。SWAT 1.17.2 的版本、來源、模組及 distribution 路徑與專用 arm64 `.venv` 相符。SAS source archive SHA-256 為 `9b1209f327665e5812b77f7b91c9465cbbe7f8c2eb1cc8bf3a000b79a518c8de`。 |
 | TC-02 | 通過。14 個標準庫 `unittest` 離線測試使用合成輸入及模擬 CAS 結果。真實本機設定的預檢通過至終端檢查。 |
-| TC-03 | 未執行。待操作者在本機終端隱藏輸入密碼。尚無真實 session、action 或清理證據。 |
+| TC-03 | 通過。HTTPS `55232` 上的新 CAS session、`serverStatus` 成功與 session 清理均有終端結果。 |
+
+### TC-03 終端結果
+
+以下欄位來自操作者在 Mac 終端的探針輸出，由側對話轉交。
+
+```json
+{
+  "utc": "2026-12-01T02:43:33.686082+00:00",
+  "python": "3.12.12",
+  "swat": "1.17.2",
+  "auth": "password",
+  "session": "created",
+  "action_severity": 0,
+  "cleanup": "confirmed",
+  "status": "success"
+}
+```
+
+已唯讀確認目前本機設定使用 HTTPS `55232`，CA 解析至 `security/pems/` 內。側對話另回報此設定與前次測試使用同一主機名稱，且本機 CA PEM 與比對容器使用的下載檔 SHA-256 相同。容器測試也以 HTTPS 建立 session 並取得 `serverStatus` 的 `severity == 0`。
+
+### HTTPS 443 歷史紀錄
+
+- 2026-11-30 18:10（UTC+8），本機探針於 TLS 憑證驗證階段停止並回報 `tls_verification_failed`。未取得 CAS session 或 action 結果。對該埠號做不帶帳密的診斷得到驗證碼 `20`，當次結論為「無法判定」。
+- 2026-11-30 18:28（UTC+8），改用當時的 `trustedcerts.pem` 預檢 HTTPS `443`，仍得到驗證碼 `20`。服務端只送出一張主機名稱相符的站台憑證，簽發者 `intca` 未由服務端提供，也未出現在選定的 PEM。另一本機 PEM 有同名簽發者，但其 Subject Key Identifier 與站台憑證的 Authority Key Identifier 不符，離線驗證也在站台憑證層失敗。此輪未送出 CAS 登入請求。
 
 ## 結論與限制
 
-鎖定安裝、離線匯入與探針控制流程已有本機證據。指定 CAS 是否接受登入仍待 TC-03。取得同一個新 session 的成功 action 後，依實際清理結果更新紀錄。
+E011 已證實 macOS arm64 上的 CPython 3.12.12 與 SWAT 1.17.2，使用已驗證的 CA PEM，可透過指定 CAS 的 HTTPS `55232` 登入、執行狀態檢查並清理 session。結論適用於本次驗證的端點、CA 與帳密認證方式。HTTPS `443` 的 TLS 結果以歷史紀錄為準。
