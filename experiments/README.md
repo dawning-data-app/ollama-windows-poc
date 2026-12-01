@@ -1,0 +1,22 @@
+# 實驗索引
+
+每個實驗的 README 記錄驗收條件、實測結果與適用限制。跨實驗的結論見[驗證摘要](VALIDATION-SUMMARY.md)。
+
+## Local Excel POC
+
+| 實驗 | 驗證範圍 |
+|---|---|
+| [E001](E001/README.md) | 官方 extension 的 session 邊界與檔案引用 |
+| [E002](E002/README.md) | 現成側邊欄前端與既有 backend 相容性 |
+| [E003](E003/README.md) | Mac 工具執行的檔案隔離 |
+| [E004](E004/README.md) | 隔離 runtime 的第二輪有限驗證 |
+| [E005](E005/README.md) | 以資料探索與輸出證據約束自主 Excel 分析 |
+| [E006](E006/README.md) | 短式流程的三個 fresh MVP |
+| [E007](E007/README.md) | 單一測試視窗的環境基線與固定短流程 |
+| [E008](E008/README.md) | 條件式探索與錯誤停止指令 |
+| [E009](E009/README.md) | 固定 Qwen 的 thinking 工具鏈與條件式 Excel MVP |
+| [E010](E010/README.md) | 原生 Windows 工具鏈與 OS 隔離 MVP |
+
+## SAS Viya CAS
+
+[E011](E011/README.md) 已通過指定 CAS 的真實登入驗收。Mac arm64 上的 SWAT 1.17.2 使用核准 CA PEM 透過 HTTPS `55232` 建立新 session、取得 `serverStatus` 的 `severity == 0`，並確認清理。實驗已合併至 `main`，標記為 `swat-cas-login-v0.1.0`。 [PR #4](https://github.com/dawning-data-app/ollama-windows-poc/pull/4)
