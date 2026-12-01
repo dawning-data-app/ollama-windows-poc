@@ -47,6 +47,42 @@ src/viya_cron/
 
 表格 Gateway 使用鎖定的 pandas 3.1.1 與 SWAT 1.17.2。`Gateway` 明確繼承 `Reader` 與 `Writer`，並接收呼叫端已開啟的 CAS session。接入 Viya Job 前，以隔離的 session 表驗證指定部署的表格權限、讀寫與清理。連線與清理的既有證據見 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
 
+## Windows LLM 單張 CAS 表查詢
+
+由呼叫端開啟 CAS session。下列函式使用該 session，從指定表的 `event` 欄搜尋字面關鍵字。即使查無命中，結果仍包含該次查詢的 caslib 與表名。讀表或搜尋失敗時，既有例外會直接傳回呼叫端。
+
+```python
+from swat import CAS
+
+from viya_cron.integration.table.gateway import Gateway
+from viya_cron.windows_llm.adapter import Adapter
+from viya_cron.windows_llm.searcher import Searcher
+from viya_cron.windows_llm.table_probe import CASTableProbe, CASTableProbeResult, TableProbe
+
+
+def find_events(session: CAS, *, caslib: str, table_name: str, keyword: str) -> CASTableProbeResult:
+    probe: TableProbe = CASTableProbe(
+        Adapter(Gateway(session)), Searcher(columns=("event",))
+    )
+    return probe.probe(caslib=caslib, table_name=table_name, keyword=keyword)
+```
+
+| 欄位 | `python-implementation` topic 邊界 |
+| --- | --- |
+| `In-Scope` | 單張 CAS 表唯讀查詢、`TableProbe` Protocol、`CASTableProbe` 顯式繼承、來源與命中列封裝、例外傳遞、離線驗證及本機審查圖件。 |
+| `Out-Of-Scope` | CAS 寫入、HTTP／MCP 接線、實際業務表驗收及部署。 |
+| `ReadOnly` | `Adapter`、`Searcher`、CAS 表格存取與 session 管理、HTTPS 契約、設定、依賴及鎖檔。 |
+| `Written` | `src/viya_cron/windows_llm/table_probe.py`。本機審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | `tests/test_windows_llm.py` 及本頁的單張 CAS 表查詢專節。 |
+| `Goal` | Windows LLM 的 Python 呼叫端能取得同次查詢的 CAS 表來源與完整命中列。 |
+| `Non-Goal` | 多表查詢及業務答案生成。 |
+| `TestCase` | 顯式繼承、單次讀取、連續查詢的來源配對、完整命中列、零筆命中、例外原樣傳遞及完整離線回歸。 |
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。
