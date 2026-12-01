@@ -7,6 +7,7 @@ import re
 from pandas import DataFrame, concat
 from swat import CAS
 from swat.cas.results import CASResults
+from swat.exceptions import SWATError
 
 from .protocols import Reader, Writer
 
@@ -16,12 +17,20 @@ _MAX_FETCH_ROW = 2**63 - 2
 _FETCH_KEY = re.compile(r"Fetch([0-9]*)")
 
 
+class CASTableOperationError(RuntimeError):
+    def __init__(self, operation: str) -> None:
+        self.operation = operation
+        super().__init__(
+            f"CAS table {operation} failed"
+        )
+
+
 @contextmanager
 def _table_operation(operation: str) -> Iterator[None]:
     try:
         yield
-    except Exception:
-        raise RuntimeError(f"CAS table {operation} failed") from None
+    except SWATError as exc:
+        raise CASTableOperationError(operation) from exc
 
 
 class Gateway(Reader, Writer):

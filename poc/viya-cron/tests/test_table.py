@@ -9,8 +9,9 @@ from pandas.testing import assert_frame_equal
 from swat import CAS, SASDataFrame
 from swat.cas.rest.connection import REST_CASConnection
 from swat.cas.results import CASResults
+from swat.exceptions import SWATError
 
-from viya_cron.integration.table.gateway import Gateway
+from viya_cron.integration.table.gateway import CASTableOperationError, Gateway
 from viya_cron.integration.table.protocols import Reader, Writer
 
 
@@ -112,7 +113,7 @@ class GatewayTests(unittest.TestCase):
 
     def test_read_rejects_missing_fetch_for_nonempty_result(self) -> None:
         self.session.retrieve.side_effect = [cas_result(), cas_result(numrows=2)]
-        with self.assertRaisesRegex(RuntimeError, "^CAS table read failed$"):
+        with self.assertRaisesRegex(ValueError, "^Missing fetch blocks for a nonempty result$"):
             self.gateway.read("Answers", caslib="TEST")
 
     def test_read_rejects_invalid_limit_without_contacting_cas(self) -> None:
@@ -129,22 +130,41 @@ class GatewayTests(unittest.TestCase):
             "read": lambda: self.gateway.read("Missing", caslib="TEST"),
         }
         for name, operation in operations.items():
-            with self.subTest(operation=name), self.assertRaisesRegex(RuntimeError, f"^CAS table {name} failed$"):
+            with self.subTest(operation=name), self.assertRaisesRegex(ValueError, "^CAS action failed$"):
                 operation()
 
-    def test_sdk_and_malformed_responses_get_stable_errors(self) -> None:
+    def test_swat_errors_preserve_operation_and_cause(self) -> None:
+        cause = SWATError("synthetic diagnostic")
+        self.session.retrieve.side_effect = cause
+        self.session.upload.side_effect = cause
+        operations = {
+            "exists": lambda: self.gateway.exists("Answers", caslib="TEST"),
+            "list_tables": lambda: self.gateway.list_tables(caslib="TEST"),
+            "read": lambda: self.gateway.read("Answers", caslib="TEST"),
+            "write": lambda: self.gateway.write("Answers", DataFrame({"id": [1]}), caslib="TEST"),
+        }
+        for name, operation in operations.items():
+            with self.subTest(operation=name):
+                with self.assertRaisesRegex(CASTableOperationError, f"^CAS table {name} failed$") as error:
+                    operation()
+                self.assertEqual(error.exception.operation, name)
+                self.assertIs(error.exception.__cause__, cause)
+
+    def test_malformed_responses_keep_validation_errors(self) -> None:
         self.session.retrieve.return_value = cas_result(exists=3)
-        with self.assertRaisesRegex(RuntimeError, "^CAS table exists failed$"):
+        with self.assertRaisesRegex(ValueError, "^Unexpected existence status$"):
             self.gateway.exists("Answers", caslib="TEST")
 
         self.session.retrieve.return_value = cas_result(Fetch=None)
-        with self.assertRaisesRegex(RuntimeError, "^CAS table read failed$"):
+        with self.assertRaisesRegex(ValueError, "^Unexpected fetch block$"):
             self.gateway.read("Answers", caslib="TEST")
 
-        self.session.retrieve.side_effect = OSError("synthetic diagnostic")
-        with self.assertRaisesRegex(RuntimeError, "^CAS table list_tables failed$") as error:
+    def test_non_swat_errors_pass_through_unchanged(self) -> None:
+        cause = OSError("synthetic diagnostic")
+        self.session.retrieve.side_effect = cause
+        with self.assertRaises(OSError) as error:
             self.gateway.list_tables(caslib="TEST")
-        self.assertTrue(error.exception.__suppress_context__)
+        self.assertIs(error.exception, cause)
 
     def test_write_only_uploads_and_explicitly_controls_replace(self) -> None:
         frame = DataFrame({"id": [1]})
@@ -167,7 +187,7 @@ class GatewayTests(unittest.TestCase):
             with self.subTest(severity=result.severity):
                 self.session.upload.reset_mock()
                 self.session.upload.return_value = result
-                with self.assertRaisesRegex(RuntimeError, "^CAS table write failed$"):
+                with self.assertRaisesRegex(ValueError, "^Upload did not return a CAS table$"):
                     self.gateway.write("Answers", DataFrame({"id": [1]}), caslib="TEST")
                 self.session.upload.assert_called_once()
 
