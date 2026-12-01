@@ -18,6 +18,7 @@ uv run --locked python --version
 
 ```text
 src/viya_cron/
+├── cas_table_e2e.py
 ├── integration/
 │   ├── connection/
 │   │   ├── factory.py
@@ -37,6 +38,7 @@ src/viya_cron/
 
 | 路徑 | 責任 |
 | --- | --- |
+| `src/viya_cron/cas_table_e2e.py` | 手動驗證 CAS 登入、暫存表讀寫及清理。 |
 | `src/viya_cron/integration/connection/` | 共用 CAS session 的建立與關閉。 |
 | `src/viya_cron/integration/config/` | 設定載入、驗證與資料模型。 |
 | `src/viya_cron/integration/table/` | CAS 表格存取。 |
@@ -64,6 +66,30 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
 `src/viya_cron/results_reader/` 在需要自建唯讀查閱程式時才新增。直接用 SAS Viya 查閱時，將操作方式記錄在本頁。
+
+## 手動驗收 CAS 登入與暫存表
+
+實機驗收前，請 CAS 管理者確認指定的 HTTPS `55232` 端點、CA、測試帳號及可寫入的測試 caslib。使用已提交的驗收版本，從 `poc/viya-cron/` 執行下列命令。將 `CAS_INPUT_ROOT` 和 `CAS_CONFIG_FILE` 設成絕對路徑，將 `CAS_TEST_CASLIB` 設成已核准的 caslib 名稱。設定沿用 [CAS dotenv 範例](config/.env.example) 的四個欄位。CA 路徑相對於輸入根目錄，密碼透過終端隱藏輸入。
+
+```sh
+PYTHONPATH=src uv run --locked python -P -m viya_cron.cas_table_e2e \
+  --input-root "$CAS_INPUT_ROOT" \
+  --config "$CAS_CONFIG_FILE" \
+  --caslib "$CAS_TEST_CASLIB"
+```
+
+入口以正式 Provider 開啟一個 CAS session。先執行 `builtins.serverStatus()`，取得 `severity == 0` 後才由 Gateway 寫入唯一命名的 session 暫存表。暫存表寫入使用 `replace=False` 與 `promote=False`。入口完整讀回 `(1, "alpha")` 和 `(2, "beta")` 兩列，核對欄名、列數及值。已取得的 session 由 Provider 結束及關閉，登入或表格操作失敗時也會清理。
+
+請保存 stdout 的單筆 JSON。紀錄含 UTC、實際執行的 commit、Python／SWAT 版本、表名與各階段結果。密碼、帳號、session ID 及原始錯誤內容不列入。驗收需要同一輪的登入、讀寫比對與清理均成功。
+
+| 退出碼 | 判定 |
+| --- | --- |
+| `0` | 同輪確認登入、暫存表讀寫比對與 session 清理。 |
+| `1` | CAS 明確拒絕動作或讀回資料不符。清理未確認時，紀錄仍保留兩項結果。 |
+| `2` | 前置檢查未通過，未送出 CAS 請求。 |
+| `3` | CAS 結果的證據不足，例如連線或清理未確認。 |
+
+清理未確認時，保留當輪紀錄供 CAS 管理者查證。
 
 ## 兩端的啟動方式與驗證步驟（待實作）
 
