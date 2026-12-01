@@ -37,6 +37,19 @@ PR #6 至 #8 已依序合併 CAS 設定、連線 Provider 與表格 Gateway。PR
 
 Viya Job 與 Windows LLM 的 HTTPS 往返、排程與業務結果回寫仍待端對端驗證。
 
+## SAS Viya Cron CAS 關鍵字搜尋
+
+Windows LLM 的 `Adapter.fetch(name, caslib=...)` 透過既有 `Reader` 讀取單張 CAS 表並原樣回傳 DataFrame。`Searcher.search(df, keyword)` 在呼叫端指定的欄位做不分大小寫的字面比對，回傳命中的完整資料列並保留原欄位、型別、索引與列序。 [讀表 Adapter](../poc/viya-cron/src/viya_cron/windows_llm/adapter.py) · [關鍵字 Searcher](../poc/viya-cron/src/viya_cron/windows_llm/searcher.py)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 讀表與搜尋契約 | 通過。6 項離線案例使用 `Reader` 替身與合成表，涵蓋單次讀取、錯誤傳遞、指定欄位的字面比對、重複列與索引、空表及無效輸入。 [測試程式](../poc/viya-cron/tests/test_windows_llm.py) |
+| 離線回歸 | 通過。分支提交 `b4e399b` 通過 47 項測試。合併提交 `8828439` 重新執行後通過 58 項，涵蓋 CAS E2E 的離線案例。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。使用實際業務表的搜尋與 Windows LLM HTTPS 接線仍待端對端驗證。
+
+PR #10 於 2026-12-01 合併至 `main`，合併提交為 `8828439`，驗收 tag 為 `viya-cron-cas-search-v0.1.0`。 [PR #10](https://github.com/dawning-data-app/ollama-windows-poc/pull/10)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
