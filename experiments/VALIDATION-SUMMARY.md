@@ -50,6 +50,19 @@ Windows LLM 的 `Adapter.fetch(name, caslib=...)` 透過既有 `Reader` 讀取�
 
 PR #10 於 2026-12-01 合併至 `main`，合併提交為 `8828439`，驗收 tag 為 `viya-cron-cas-search-v0.1.0`。 [PR #10](https://github.com/dawning-data-app/ollama-windows-poc/pull/10)
 
+## SAS Viya Cron 固定題庫
+
+`QUESTION_PROMPTS` 依 `Q1` 至 `Q6` 匯出六筆 `QuestionPrompt`。每筆包含唯一的 `question_id` 與業務題文 `text`。Q1 取自限定 2026 年 1 月的 HTTPS 請求範例，Q2 以 2026 年 7–8 月為查詢範圍，Q3–Q6 取自原題庫。 [Viya Job 匯入說明](../poc/viya-cron/README.md#viya-job-固定題庫) · [原題庫與補驗紀錄](../docs/taipei-arena-csv-evaluation.md#題庫)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 題庫契約 | 通過。3 項離線測試涵蓋匯入、題號唯一性與順序、非空題文，以及 Q1、Q2 的限定月份全文。六題均與採用的來源逐題比對。 [測試程式](../poc/viya-cron/tests/test_question_prompts.py) |
+| 離線回歸 | 通過。功能提交 `282d150` 通過 55 項測試。合併提交 `4b847d3` 重新執行後通過 61 項，包含 CAS 關鍵字搜尋的 6 項離線案例。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。Viya Job 的 HTTPS 作答、排程與結果回寫仍待端對端驗證。
+
+PR #11 於 2026-12-01 合併至 `main`，合併提交為 `4b847d3`，驗收 tag 為 `viya-cron-question-prompts-v0.1.0`。 [PR #11](https://github.com/dawning-data-app/ollama-windows-poc/pull/11)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
