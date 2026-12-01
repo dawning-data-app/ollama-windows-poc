@@ -12,6 +12,17 @@ E011 結論適用於本次實測的端點、CA PEM 和帳密認證方式。先�
 
 PR #4 於 2026-12-01 合併至 `main`，合併 commit 為 `a659863`，驗收 tag 為 `swat-cas-login-v0.1.0`。 [PR #4](https://github.com/dawning-data-app/ollama-windows-poc/pull/4)
 
+## SAS Viya Cron POC baseline
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| uv 鎖檔與環境 | 通過。`uv lock --check`、`uv sync --locked` 與 `uv run --locked python --version` 均於離線模式完成，Python 版本為 `3.12.12`。 |
+| 目錄與文件 | 通過。確認六個 baseline 檔案、文件相對連結，以及 Q1 固定問題的結構化答案與來源範例。 |
+
+本次驗收涵蓋 uv 空專案及文件。兩端啟動、HTTPS 往返、CAS 連線、排程與結果回寫的實作及端對端驗證留待 `python-implementation`。 [Baseline README](../poc/viya-cron/README.md) · [HTTPS 往返範例](../poc/viya-cron/https-contract.md)
+
+PR #5 於 2026-12-01 合併至 `main`，合併提交為 `865bcec`，baseline tag 為 `viya-cron-baseline-v0.1.0`。 [PR #5](https://github.com/dawning-data-app/ollama-windows-poc/pull/5)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |

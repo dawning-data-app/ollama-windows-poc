@@ -20,3 +20,7 @@
 ## SAS Viya CAS
 
 [E011](E011/README.md) 已通過指定 CAS 的真實登入驗收。Mac arm64 上的 SWAT 1.17.2 使用核准 CA PEM 透過 HTTPS `55232` 建立新 session、取得 `serverStatus` 的 `severity == 0`，並確認清理。實驗已合併至 `main`，標記為 `swat-cas-login-v0.1.0`。 [PR #4](https://github.com/dawning-data-app/ollama-windows-poc/pull/4)
+
+## SAS Viya Cron POC
+
+uv baseline 已通過離線驗收，包含固定 Python `3.12.12` 的空專案、目錄骨架與 HTTPS 往返範例。PR #5 已合併至 `main`，合併提交為 `865bcec`，標記為 `viya-cron-baseline-v0.1.0`。兩端程式、CAS 連線、排程與回寫留待 `python-implementation`。 [Baseline README](../poc/viya-cron/README.md) · [PR #5](https://github.com/dawning-data-app/ollama-windows-poc/pull/5)
