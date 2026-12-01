@@ -1,0 +1,7 @@
+[project]
+name = "e011-swat-cas-login"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "swat @ https://github.com/sassoftware/python-swat/archive/v1.17.2.tar.gz",
+]
