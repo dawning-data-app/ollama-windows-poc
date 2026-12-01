@@ -14,10 +14,10 @@ class Config:
     @classmethod
     def create(cls, values: Mapping[str, str]) -> "Config":
         """Construct a config from a validated snapshot of the input."""
-        from .validator import validate
+        from .validator import Validator
 
         snapshot = dict(values)
-        if not validate(snapshot):
+        if not Validator.validate(snapshot):
             raise ValueError("Invalid CAS configuration")
         return cls(**{
             config_field.name: snapshot[config_field.metadata["env_key"]]
