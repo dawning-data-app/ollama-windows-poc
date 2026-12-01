@@ -63,13 +63,15 @@ def cas_url(value):
 def load_settings(input_root):
     try:
         root = input_root.resolve()
-        config_file = root / 'config' / '.env'
-        lines = config_file.read_text(encoding='utf-8').splitlines()
+        try:
+            config = (root / 'config' / '.env').read_text(encoding='utf-8')
+        except FileNotFoundError:
+            config = (root / 'poc' / 'viya-cron' / 'config' / '.env').read_text(encoding='utf-8')
     except (OSError, RuntimeError, UnicodeError):
         raise PreflightError('config_unreadable') from None
 
     values = {}
-    for line in lines:
+    for line in config.splitlines():
         line = line.strip()
         if not line or line.startswith('#'):
             continue

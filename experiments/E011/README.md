@@ -42,7 +42,7 @@ uv sync --locked --no-python-downloads --python "$E011_PYTHON" --no-dev
 .venv/bin/python -I -B -m unittest discover -s . -p test_cas_login.py -v
 ```
 
-在本機可隱藏輸入的終端執行探針。`E011_LOCAL_INPUT_ROOT` 指向放有 `config/.env` 與 `security/pems/` 的 checkout 絕對路徑。密碼在終端提示後輸入。
+在本機可隱藏輸入的終端執行探針。`E011_LOCAL_INPUT_ROOT` 指向包含 `poc/viya-cron/config/.env` 與 `security/pems/` 的 checkout 絕對路徑。新設定可由 [範例檔](../../poc/viya-cron/config/.env.example) 建立。既有輸入目錄的 `config/.env` 仍優先讀取。密碼在終端提示後輸入。
 
 ```sh
 .venv/bin/python -I -B cas_login.py --local-input-root "$E011_LOCAL_INPUT_ROOT"

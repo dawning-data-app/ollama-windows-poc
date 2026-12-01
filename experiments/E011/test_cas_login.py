@@ -57,6 +57,15 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(settings.ca_file, self.ca_file)
         self.assertEqual(settings.user, 'offline-account')
 
+    def test_reads_moved_poc_config_without_changing_the_ca_root(self):
+        config_file = self.root / 'poc' / 'viya-cron' / 'config' / '.env'
+        config_file.parent.mkdir(parents=True)
+        config_file.write_text(self.config)
+        with patch('cas_login.ssl.SSLContext'):
+            settings = load_settings(self.root)
+        self.assertEqual(settings.ca_file, self.ca_file)
+        self.assertEqual(settings.user, 'offline-account')
+
     def test_refuses_ca_symlink_outside_the_allowed_directory(self):
         self.config_file.write_text(self.config)
         outside = self.root / 'outside.pem'
