@@ -3,7 +3,9 @@ name = "viya-cron-poc"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "pandas==3.1.1",
     "python-dotenv>=1.2.4",
+    "swat @ https://github.com/sassoftware/python-swat/archive/v1.17.2.tar.gz",
 ]
 
 [tool.uv]
