@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Generic, Protocol, TypeVar
+from urllib.parse import urlsplit
 
 from ..config.models import Config
 from .protocols import ConnectionProvider
@@ -28,7 +29,16 @@ _ConnectionT_co = TypeVar("_ConnectionT_co", bound=_CASSession, covariant=True)
 
 class _CASConstructor(Protocol[_ConnectionT_co]):
     def __call__(
-        self, url: str, /, *, username: str, password: str, protocol: str, ssl_ca_list: str
+        self,
+        hostname: str,
+        /,
+        *,
+        port: int | None,
+        username: str,
+        password: str,
+        protocol: str,
+        path: str,
+        ssl_ca_list: str,
     ) -> _ConnectionT_co: ...
 
 
@@ -44,14 +54,23 @@ class Factory(Generic[ConnectionT]):
         if not password or password.startswith("authinfo={"):
             raise ValueError("Invalid CAS password input")
 
+        # SWAT expands commas in its hostname argument into candidate URLs.
+        endpoint = urlsplit(config.cas_url)
+        hostname = endpoint.hostname
+        if hostname is None:
+            raise ValueError("Invalid CAS endpoint")
+        port = endpoint.port
+        path = endpoint.path
         ca_file = str(self._input_root / config.ca_path)
 
         def open_session() -> ConnectionT:
             return self._cas_constructor(
-                config.cas_url,
+                hostname,
+                port=port,
                 username=config.username,
                 password=password,
                 protocol="https",
+                path=path,
                 ssl_ca_list=ca_file,
             )
 

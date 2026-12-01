@@ -24,12 +24,13 @@ def make_session() -> Mock:
 class ConnectionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.input_root = Path(self.enterContext(TemporaryDirectory()))
-        self.config = Config.create({
+        self.config_values = {
             "VIYA_CAS_URL": "https://cas.example.invalid:55232/@route,blue/cas",
             "VIYA_CAS_AUTH": "password",
             "VIYA_CAS_USER": "synthetic-user",
             "CAS_CLIENT_SSL_CA_LIST": "security/pems/synthetic.pem",
-        })
+        }
+        self.config = Config.create(self.config_values)
         self.session = make_session()
         self.constructor = Mock(return_value=self.session)
         self.factory = Factory(self.constructor, input_root=self.input_root)
@@ -50,15 +51,34 @@ class ConnectionTests(unittest.TestCase):
             self.assertIs(connection, next_session)
 
         expected = call(
-            self.config.cas_url,
+            "cas.example.invalid",
+            port=55232,
             username=self.config.username,
             password=PASSWORD,
             protocol="https",
+            path="/@route,blue/cas",
             ssl_ca_list=str(self.input_root / "security/pems/synthetic.pem"),
         )
         self.assertEqual(self.constructor.call_args_list, [expected, expected])
         for session in (self.session, next_session):
             self.assertEqual(session.mock_calls, [END_SESSION, call.close()])
+
+    def test_endpoint_without_port_or_path_uses_constructor_defaults(self) -> None:
+        config = Config.create(self.config_values | {"VIYA_CAS_URL": "https://cas.example.invalid"})
+        provider = self.factory.create(config, PASSWORD)
+
+        with provider.connect():
+            pass
+
+        self.constructor.assert_called_once_with(
+            "cas.example.invalid",
+            port=None,
+            username=config.username,
+            password=PASSWORD,
+            protocol="https",
+            path="",
+            ssl_ca_list=str(self.input_root / "security/pems/synthetic.pem"),
+        )
 
     def test_rejects_missing_or_alternate_credentials_at_assembly(self) -> None:
         for password in ("", "authinfo={synthetic-secret}"):
