@@ -1,0 +1,107 @@
+"""Table operations using a CAS session managed by the caller."""
+
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+import re
+
+from pandas import DataFrame, concat
+from swat import CAS
+from swat.cas.results import CASResults
+
+from .protocols import Reader, Writer
+
+
+# CAS fetch uses one-based row bounds, as in SWAT's full-table fetch.
+_MAX_FETCH_ROW = 2**63 - 2
+_FETCH_KEY = re.compile(r"Fetch([0-9]*)")
+
+
+@contextmanager
+def _table_operation(operation: str) -> Iterator[None]:
+    try:
+        yield
+    except Exception:
+        raise RuntimeError(f"CAS table {operation} failed") from None
+
+
+class Gateway(Reader, Writer):
+    def __init__(self, session: CAS) -> None:
+        self._session = session
+
+    def exists(self, name: str, *, caslib: str) -> bool:
+        with _table_operation("exists"):
+            result = self._retrieve("table.tableExists", name=name, caslib=caslib)
+            status = result["exists"]
+            if status not in (0, 1, 2):
+                raise ValueError("Unexpected existence status")
+            return status != 0
+
+    def list_tables(self, *, caslib: str) -> list[str]:
+        with _table_operation("list_tables"):
+            result = self._retrieve("table.tableInfo", caslib=caslib)
+            if "TableInfo" not in result:
+                return []
+            return result["TableInfo"]["Name"].tolist()
+
+    def read(
+        self,
+        name: str,
+        *,
+        caslib: str,
+        columns: Sequence[str] | None = None,
+        where: str | None = None,
+        limit: int | None = None,
+    ) -> DataFrame:
+        if limit is not None and (
+            not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= _MAX_FETCH_ROW
+        ):
+            raise ValueError(f"limit must be an integer between 1 and {_MAX_FETCH_ROW}")
+
+        table = {"name": name, "caslib": caslib}
+        if where is not None:
+            table["where"] = where
+
+        with _table_operation("read"):
+            projection = {} if columns is None else {"fetchvars": list(columns)}
+            result = self._retrieve(
+                "table.fetch", table=table, index=False,
+                to=_MAX_FETCH_ROW if limit is None else limit, **projection,
+            )
+
+            blocks: list[tuple[int, DataFrame]] = []
+            for key, frame in result.items():
+                match = _FETCH_KEY.fullmatch(key) if isinstance(key, str) else None
+                if match is not None:
+                    if not isinstance(frame, DataFrame):
+                        raise ValueError("Unexpected fetch block")
+                    blocks.append((int(match.group(1) or "0"), DataFrame(frame)))
+
+            if blocks:
+                blocks.sort(key=lambda block: block[0])
+                return concat([frame for _, frame in blocks], ignore_index=True)
+
+            # Some CAS responses omit Fetch entirely when the filter matches no rows.
+            if self._retrieve("simple.numRows", table=table)["numrows"] != 0:
+                raise ValueError("Missing fetch blocks for a nonempty result")
+            if columns is not None:
+                return DataFrame(columns=columns)
+            result = self._retrieve("table.columnInfo", table={"name": name, "caslib": caslib})
+            return DataFrame(columns=result["ColumnInfo"]["Column"].tolist())
+
+    def write(
+        self, name: str, data: DataFrame, *, caslib: str, replace: bool = False
+    ) -> None:
+        if not isinstance(data, DataFrame):
+            raise TypeError("data must be a pandas DataFrame")
+        with _table_operation("write"):
+            result = self._session.upload(
+                data, casout={"name": name, "caslib": caslib, "replace": replace, "promote": False}
+            )
+            if result.severity > 1 or result.get("casTable") is None:
+                raise ValueError("Upload did not return a CAS table")
+
+    def _retrieve(self, action: str, **kwargs: object) -> CASResults:
+        result = self._session.retrieve(action, **kwargs)
+        if result.severity > 1:
+            raise ValueError("CAS action failed")
+        return result

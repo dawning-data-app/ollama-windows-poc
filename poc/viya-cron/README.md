@@ -14,7 +14,7 @@ uv run --locked python --version
 
 ## 後續程式目錄
 
-以下骨架供 `python-implementation` 使用。目前七個 Python 模組皆為空白，兩個入口目錄以 `.gitkeep` 保留。測試放在 `tests/`。
+以下目錄供 `python-implementation` 使用。兩個入口目錄以 `.gitkeep` 保留，測試放在 `tests/`。
 
 ```text
 src/viya_cron/
@@ -43,7 +43,25 @@ src/viya_cron/
 | `src/viya_cron/viya_job/` | SAS Viya Job 的獨立入口，透過 HTTPS 送出問題，核對答案與來源後回寫結果。 |
 | `src/viya_cron/windows_llm/` | Windows LLM HTTPS 端點的獨立入口，查詢核准來源並回傳結構化答案。僅透過 MCP 查詢時，入口不載入 SWAT。 |
 
-首個需要直連 CAS 的入口會一併加入 SWAT 依賴，並驗證 session 的建立與關閉。CAS 連線實作可參考 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
+表格 Gateway 使用鎖定的 pandas 3.1.1 與 SWAT 1.17.2。`Gateway` 明確繼承 `Reader` 與 `Writer`，並接收呼叫端已開啟的 CAS session。接入 Viya Job 前，以隔離的 session 表驗證指定部署的表格權限、讀寫與清理。連線與清理的既有證據見 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
+
+## CAS 表格存取工作契約
+
+| 欄位 | `python-implementation` topic 邊界 |
+| --- | --- |
+| `In-Scope` | `Reader`、`Writer`、`Gateway`、pandas 與 SWAT 依賴、離線驗收及本機審查圖件。 |
+| `Out-Of-Scope` | Viya Job 與 MCP 接線、session provider 調整、實機 CAS 操作、部署與合併。交付止於 Draft PR 的人工審查。 |
+| `ReadOnly` | `integration/connection/`、`integration/config/`、既有入口、HTTPS 契約與 E011 驗證紀錄。 |
+| `Written` | `tests/test_table.py`。本機審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | `src/viya_cron/integration/table/protocols.py`、`src/viya_cron/integration/table/gateway.py`、`pyproject.toml`、`uv.lock`、`README.md`。 |
+| `Goal` | 透過注入的 CAS session 檢查及列舉記憶體表、讀回 DataFrame，並寫入 session 表。 |
+| `Non-Goal` | 追加、跨 session 發布、持久化與選定業務結果表。 |
+| `TestCase` | 以 CAS 替身驗證四個操作、同名表行為、錯誤與 session 歸屬。驗證鎖定版 SWAT 的 DataFrame 序列化，並用同一份實作快照核對圖件。 |
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
 
 `src/viya_cron/results_reader/` 在需要自建唯讀查閱程式時才新增。直接用 SAS Viya 查閱時，將操作方式記錄在本頁。
 
