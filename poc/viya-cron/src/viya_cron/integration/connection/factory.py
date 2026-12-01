@@ -58,7 +58,7 @@ class Factory(Generic[ConnectionT]):
         return _CASConnectionProvider(open_session)
 
 
-class _CASConnectionProvider(Generic[ConnectionT]):
+class _CASConnectionProvider(ConnectionProvider[ConnectionT]):
     def __init__(self, open_session: Callable[[], ConnectionT]) -> None:
         self._open_session = open_session
 
