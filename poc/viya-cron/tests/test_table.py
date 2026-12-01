@@ -15,9 +15,10 @@ from viya_cron.integration.table.gateway import CASTableOperationError, Gateway
 from viya_cron.integration.table.protocols import Reader, Writer
 
 
-def cas_result(severity: int = 0, **values: object) -> CASResults:
+def cas_result(severity: int = 0, *, status: str | None = None, **values: object) -> CASResults:
     result = CASResults(values)
     result.severity = severity
+    result.status = status
     return result
 
 
@@ -122,16 +123,39 @@ class GatewayTests(unittest.TestCase):
                 self.gateway.read("Answers", caslib="TEST", limit=limit)
         self.session.retrieve.assert_not_called()
 
-    def test_cas_action_failures_are_neither_missing_nor_empty_results(self) -> None:
-        self.session.retrieve.return_value = cas_result(severity=2, exists=0)
-        operations = {
-            "exists": lambda: self.gateway.exists("Missing", caslib="TEST"),
-            "list_tables": lambda: self.gateway.list_tables(caslib="TEST"),
-            "read": lambda: self.gateway.read("Missing", caslib="TEST"),
-        }
-        for name, operation in operations.items():
-            with self.subTest(operation=name), self.assertRaisesRegex(ValueError, "^CAS action failed$"):
-                operation()
+    def test_cas_action_failures_preserve_action_and_status(self) -> None:
+        operations = (
+            (
+                "exists", "table.tableExists", "Table not found",
+                lambda: self.gateway.exists("Missing", caslib="TEST"),
+            ),
+            (
+                "list_tables", "table.tableInfo", "Access denied",
+                lambda: self.gateway.list_tables(caslib="TEST"),
+            ),
+            (
+                "read", "table.fetch", "Invalid WHERE expression",
+                lambda: self.gateway.read("Answers", caslib="TEST"),
+            ),
+        )
+        for name, action, status, operation in operations:
+            with self.subTest(operation=name):
+                self.session.retrieve.return_value = cas_result(severity=2, status=status, exists=0)
+                with self.assertRaisesRegex(CASTableOperationError, f"^CAS table {name} failed$") as error:
+                    operation()
+                self.assertEqual(error.exception.operation, name)
+                self.assertIsInstance(error.exception.__cause__, SWATError)
+                self.assertEqual(str(error.exception.__cause__), f"{action} failed: {status}")
+
+    def test_read_preserves_the_failed_fallback_action(self) -> None:
+        self.session.retrieve.side_effect = [cas_result(), cas_result(severity=2)]
+
+        with self.assertRaises(CASTableOperationError) as error:
+            self.gateway.read("Answers", caslib="TEST")
+
+        self.assertEqual(error.exception.operation, "read")
+        self.assertIsInstance(error.exception.__cause__, SWATError)
+        self.assertEqual(str(error.exception.__cause__), "simple.numRows failed: no CAS status reported")
 
     def test_swat_errors_preserve_operation_and_cause(self) -> None:
         cause = SWATError("synthetic diagnostic")
@@ -182,14 +206,25 @@ class GatewayTests(unittest.TestCase):
         self.session.retrieve.assert_not_called()
         self.session.close.assert_not_called()
 
-    def test_write_fails_on_collision_or_missing_output_without_retry(self) -> None:
-        for result in (cas_result(severity=2, casTable=object()), cas_result()):
-            with self.subTest(severity=result.severity):
+    def test_write_preserves_the_cas_status_without_retry(self) -> None:
+        for output in ({}, {"casTable": object()}):
+            with self.subTest(output=output):
                 self.session.upload.reset_mock()
-                self.session.upload.return_value = result
-                with self.assertRaisesRegex(ValueError, "^Upload did not return a CAS table$"):
+                self.session.upload.return_value = cas_result(
+                    severity=2, status="Table already exists", **output
+                )
+                with self.assertRaisesRegex(CASTableOperationError, "^CAS table write failed$") as error:
                     self.gateway.write("Answers", DataFrame({"id": [1]}), caslib="TEST")
+                self.assertEqual(error.exception.operation, "write")
+                self.assertIsInstance(error.exception.__cause__, SWATError)
+                self.assertEqual(str(error.exception.__cause__), "CAS.upload failed: Table already exists")
                 self.session.upload.assert_called_once()
+
+    def test_write_rejects_a_successful_upload_without_an_output_table(self) -> None:
+        self.session.upload.return_value = cas_result()
+        with self.assertRaisesRegex(ValueError, "^Upload did not return a CAS table$"):
+            self.gateway.write("Answers", DataFrame({"id": [1]}), caslib="TEST")
+        self.session.upload.assert_called_once()
 
     def test_write_does_not_pass_file_paths_to_the_sdk(self) -> None:
         with self.assertRaisesRegex(TypeError, "^data must be a pandas DataFrame$"):

@@ -33,6 +33,12 @@ def _table_operation(operation: str) -> Iterator[None]:
         raise CASTableOperationError(operation) from exc
 
 
+def _check_cas_status(action: str, result: CASResults) -> None:
+    if result.severity > 1:
+        status = result.status or "no CAS status reported"
+        raise SWATError(f"{action} failed: {status}")
+
+
 class Gateway(Reader, Writer):
     def __init__(self, session: CAS) -> None:
         self._session = session
@@ -106,11 +112,11 @@ class Gateway(Reader, Writer):
             result = self._session.upload(
                 data, casout={"name": name, "caslib": caslib, "replace": replace, "promote": False}
             )
-            if result.severity > 1 or result.get("casTable") is None:
+            _check_cas_status("CAS.upload", result)
+            if result.get("casTable") is None:
                 raise ValueError("Upload did not return a CAS table")
 
     def _retrieve(self, action: str, **kwargs: object) -> CASResults:
         result = self._session.retrieve(action, **kwargs)
-        if result.severity > 1:
-            raise ValueError("CAS action failed")
+        _check_cas_status(action, result)
         return result
