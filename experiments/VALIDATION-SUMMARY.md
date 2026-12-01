@@ -63,6 +63,19 @@ PR #10 於 2026-12-01 合併至 `main`，合併提交為 `8828439`，驗收 tag 
 
 PR #11 於 2026-12-01 合併至 `main`，合併提交為 `4b847d3`，驗收 tag 為 `viya-cron-question-prompts-v0.1.0`。 [PR #11](https://github.com/dawning-data-app/ollama-windows-poc/pull/11)
 
+## SAS Viya Cron 單張 CAS 表查詢
+
+`CASTableProbe` 顯式繼承 `TableProbe`。Windows LLM 的 Python 呼叫端透過 `probe(caslib=..., table_name=..., keyword=...)` 查詢指定表，取得 `CASTableProbeResult` 的 `caslib`、`table_name` 與 `matched_rows`。呼叫端管理 CAS session，並在建立 `Searcher` 時選定欄位。 [使用範例](../poc/viya-cron/README.md#windows-llm-單張-cas-表查詢)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 單表查詢契約 | 通過。5 項離線測試涵蓋顯式繼承，並用 `Reader` 替身與合成表驗證單次讀取、不同來源的結果配對、完整命中列、空結果結構及例外傳遞。讀取失敗時跳過搜尋。 [測試程式](../poc/viya-cron/tests/test_windows_llm.py) |
+| 離線回歸 | 通過。功能提交 `679e7b9` 的 66 項測試通過。合併提交 `4f55490` 使用既有鎖定環境重跑，66 項全數通過。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。實際業務表查詢與 Windows LLM HTTPS 接線仍待驗證。
+
+PR #12 於 2026-12-01 合併至 `main` 並關閉，合併提交為 `4f55490`，驗收 tag 為 `viya-cron-cas-probe-v0.1.0`。 [PR #12](https://github.com/dawning-data-app/ollama-windows-poc/pull/12)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
