@@ -14,7 +14,7 @@ uv run --locked python --version
 
 ## 後續程式目錄
 
-以下目錄供 `python-implementation` 使用。兩個入口目錄以 `.gitkeep` 保留，測試放在 `tests/`。
+以下目錄供 `python-implementation` 使用。`viya_job/` 已提供固定題庫，兩端執行入口留待後續接線，測試放在 `tests/`。
 
 ```text
 src/viya_cron/
@@ -31,7 +31,7 @@ src/viya_cron/
 │       ├── gateway.py
 │       └── protocols.py
 ├── viya_job/
-│   └── .gitkeep
+│   └── question_prompts.py
 └── windows_llm/
     └── .gitkeep
 ```
@@ -42,10 +42,32 @@ src/viya_cron/
 | `src/viya_cron/integration/connection/` | 共用 CAS session 的建立與關閉。 |
 | `src/viya_cron/integration/config/` | 設定載入、驗證與資料模型。 |
 | `src/viya_cron/integration/table/` | CAS 表格存取。 |
-| `src/viya_cron/viya_job/` | SAS Viya Job 的獨立入口，透過 HTTPS 送出問題，核對答案與來源後回寫結果。 |
+| `src/viya_cron/viya_job/` | 提供固定業務問題。後續 SAS Viya Job 入口會透過 HTTPS 送出問題，核對答案與來源後回寫結果。 |
 | `src/viya_cron/windows_llm/` | Windows LLM HTTPS 端點的獨立入口，查詢核准來源並回傳結構化答案。僅透過 MCP 查詢時，入口不載入 SWAT。 |
 
 表格 Gateway 使用鎖定的 pandas 3.1.1 與 SWAT 1.17.2。`Gateway` 明確繼承 `Reader` 與 `Writer`，並接收呼叫端已開啟的 CAS session。接入 Viya Job 前，以隔離的 session 表驗證指定部署的表格權限、讀寫與清理。連線與清理的既有證據見 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
+
+## Viya Job 固定題庫
+
+從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -c 'from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS; print(QUESTION_PROMPTS[0])'
+```
+
+`QUESTION_PROMPTS` 依 `Q1` 至 `Q6` 排序。每筆 `QuestionPrompt` 提供 `question_id` 與 `text`。Q1 使用限定 2026 年 1 月的 HTTPS 範例。Q2 在原題前加上補驗採用的 2026 年 7–8 月範圍。Q3–Q6 取自原題庫的 `Prompt` 欄。 [HTTPS 往返範例](https-contract.md#請求範例) · [臺北小巨蛋 CSV 題庫與補驗紀錄](../../docs/taipei-arena-csv-evaluation.md#題庫)
+
+| 欄位 | `QuestionPrompt` topic 邊界 |
+| --- | --- |
+| `In-Scope` | 六題 Python 資產、離線測試、匯入說明與本機審查圖件。 |
+| `Out-Of-Scope` | HTTPS 路由、請求格式與認證、排程、Windows LLM、MCP、CAS 接線、部署及合併。 |
+| `ReadOnly` | 原題庫、HTTPS 契約、既有 CAS 工作契約與驗收流程、設定、依賴及鎖檔。 |
+| `Written` | `src/viya_cron/viya_job/question_prompts.py`、`tests/test_question_prompts.py`。審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | `README.md` 的目錄樹、匯入方式、題目來源及本工作契約。 |
+| `Goal` | Viya Job 能匯入六筆依題號排序的業務問題，每題皆有唯一且固定的 ID。 |
+| `Non-Goal` | 通用題庫管理，以及實際作答與回寫驗收。 |
+| `TestCase` | 離線匯入、六個題號唯一且順序正確、題文非空、Q1 與 Q2 全文正確、Q3–Q6 與原題庫一致。 |
 
 ## CAS 表格存取工作契約
 
