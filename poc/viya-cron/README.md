@@ -14,16 +14,38 @@ uv run --locked python --version
 
 ## 後續程式目錄
 
-`python-implementation` 會在同一個 POC 內，按執行端與責任在 `src/viya_cron/` 下劃分模組。測試放在 `tests/`。
+以下骨架供 `python-implementation` 使用。目前七個 Python 模組皆為空白，兩個入口目錄以 `.gitkeep` 保留。測試放在 `tests/`。
+
+```text
+src/viya_cron/
+├── integration/
+│   ├── connection/
+│   │   ├── factory.py
+│   │   └── protocols.py
+│   ├── config/
+│   │   ├── loader.py
+│   │   ├── validator.py
+│   │   └── models.py
+│   └── table/
+│       ├── gateway.py
+│       └── protocols.py
+├── viya_job/
+│   └── .gitkeep
+└── windows_llm/
+    └── .gitkeep
+```
 
 | 路徑 | 責任 |
 | --- | --- |
+| `src/viya_cron/integration/connection/` | 共用 CAS session 的建立與關閉。 |
+| `src/viya_cron/integration/config/` | 設定載入、驗證與資料模型。 |
+| `src/viya_cron/integration/table/` | CAS 表格存取。 |
 | `src/viya_cron/viya_job/` | SAS Viya Job 的獨立入口，透過 HTTPS 送出問題，核對答案與來源後回寫結果。 |
 | `src/viya_cron/windows_llm/` | Windows LLM HTTPS 端點的獨立入口，查詢核准來源並回傳結構化答案。僅透過 MCP 查詢時，入口不載入 SWAT。 |
-| `src/viya_cron/cas/connection.py` | 共用的 CAS 連線模組。首個需要直連 CAS 的入口會一併加入 SWAT 依賴，驗證 session 的建立與關閉。 |
-| `src/viya_cron/results_reader/` | 需要自建查閱程式時才新增，僅執行唯讀查詢。直接用 SAS Viya 查閱時，將操作方式記錄在本頁。 |
 
-CAS 連線實作可參考 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
+首個需要直連 CAS 的入口會一併加入 SWAT 依賴，並驗證 session 的建立與關閉。CAS 連線實作可參考 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
+
+`src/viya_cron/results_reader/` 在需要自建唯讀查閱程式時才新增。直接用 SAS Viya 查閱時，將操作方式記錄在本頁。
 
 ## 兩端的啟動方式與驗證步驟（待實作）
 
