@@ -97,6 +97,26 @@ class ValidatorTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertIs(Validator.validate(VALID | {"VIYA_CAS_URL": url}), False)
 
+    def test_rejects_invalid_hostnames(self) -> None:
+        for host in (
+            "${CAS_HOST}", '"cas".example.invalid', "cas_name.example.invalid",
+            "cas..example.invalid", "-cas.example.invalid", "cas-.example.invalid",
+            f"{'a' * 64}.example.invalid",
+        ):
+            with self.subTest(host=host):
+                self.assertIs(
+                    Validator.validate(VALID | {"VIYA_CAS_URL": f"https://{host}:55232"}),
+                    False,
+                )
+
+    def test_accepts_dns_names_and_ip_literals(self) -> None:
+        for host in ("cas-1.example.invalid.", "café.example.invalid", "192.0.2.1", "[2001:db8::1]"):
+            with self.subTest(host=host):
+                self.assertIs(
+                    Validator.validate(VALID | {"VIYA_CAS_URL": f"https://{host}:55232"}),
+                    True,
+                )
+
     def test_rejects_rooted_paths_and_parent_segments_on_either_platform(self) -> None:
         for ca_path in (
             "/pems/ca.pem", r"\pems\ca.pem", r"C:\pems\ca.pem", "C:ca.pem",
@@ -128,3 +148,7 @@ class ConfigTests(unittest.TestCase):
     def test_create_rejects_invalid_input_directly(self) -> None:
         with self.assertRaisesRegex(ValueError, "^Invalid CAS configuration$"):
             Config.create(VALID | {"VIYA_CAS_URL": "synthetic-sensitive"})
+
+    def test_create_preserves_at_and_comma_in_proxy_path(self) -> None:
+        url = "https://cas.example.invalid:55232/tenant@east,west/cas"
+        self.assertEqual(Config.create(VALID | {"VIYA_CAS_URL": url}).cas_url, url)

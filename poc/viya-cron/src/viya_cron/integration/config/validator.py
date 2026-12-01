@@ -12,6 +12,7 @@ from .models import Config
 
 class Validator:
     _AUTHORITY = re.compile(r"(?:\[[^\[\]]+\]|[^\[\]:]+)(?::[0-9]+)?")
+    _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.IGNORECASE | re.ASCII)
 
     @classmethod
     def validate(cls, values: Mapping[str, str]) -> bool:
@@ -32,16 +33,30 @@ class Validator:
 
     @classmethod
     def _is_https_endpoint(cls, value: str) -> bool:
-        if any(char in ",@?#\\" or char.isspace() or category(char) == "Cc" for char in value):
+        if any(char in "?#\\" or char.isspace() or category(char) == "Cc" for char in value):
             return False
         try:
             url = urlsplit(value)
-            if url.scheme != "https" or not url.hostname or not cls._AUTHORITY.fullmatch(url.netloc):
+            hostname = url.hostname
+            if url.scheme != "https" or not hostname:
+                return False
+            if "@" in url.netloc or "," in url.netloc or not cls._AUTHORITY.fullmatch(url.netloc):
+                return False
+            # urlsplit validates bracketed address literals.
+            if not url.netloc.startswith("[") and not cls._is_dns_hostname(hostname):
                 return False
             port = url.port
         except ValueError:
             return False
         return port is None or 1 <= port <= 65535
+
+    @classmethod
+    def _is_dns_hostname(cls, hostname: str) -> bool:
+        try:
+            name = hostname.encode("idna").decode("ascii").removesuffix(".")
+        except UnicodeError:
+            return False
+        return len(name) <= 253 and all(cls._HOST_LABEL.fullmatch(label) for label in name.split("."))
 
     @staticmethod
     def _is_relative_ca_path(value: str) -> bool:
