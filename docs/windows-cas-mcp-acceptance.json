@@ -1,0 +1,58 @@
+{
+  "title": "Windows 單表唯讀 CAS MCP 驗收",
+  "pull_request": 13,
+  "checkout_sha": "e69c85a1102b4d7f72d3de3807981d96a92f41c9",
+  "completed_at": "2026-12-02T14:23:59.712879+08:00",
+  "overall": "passed",
+  "environment": {
+    "windows": "Microsoft Windows NT 10.0.17763.0",
+    "git": "2.56.1.windows.2",
+    "uv": "0.13.12",
+    "cpython": "3.12.12",
+    "swat": "1.17.2",
+    "mcp": "1.30.0",
+    "opencode": "1.19.5",
+    "ollama": "0.40.16",
+    "model": "ollama/qwen3.5:9b",
+    "reasoning_effort": "none"
+  },
+  "results": {
+    "windows": {
+      "status": "passed",
+      "locked_dependencies_installed": true,
+      "opencode_mcp_connected": true
+    },
+    "cas": {
+      "status": "passed",
+      "initialized": true,
+      "tools": [
+        "search_cas_table"
+      ],
+      "match_count": 1,
+      "no_match_count": 0,
+      "reference_fields_verified": 5
+    },
+    "opencode": {
+      "status": "passed",
+      "match": {
+        "verified_at": "2026-12-02T13:49:54.369810+08:00",
+        "correct_tool_call_count": 1,
+        "matched_rows": 1,
+        "reference_fields_verified": 5,
+        "source_verified": true,
+        "final_answer_verified": true
+      },
+      "no_match": {
+        "verified_at": "2026-12-02T14:23:59.712879+08:00",
+        "correct_tool_call_count": 1,
+        "matched_rows": 0,
+        "source_verified": true,
+        "final_answer_verified": true,
+        "answer_reports_no_matches": true
+      }
+    }
+  },
+  "cleanup": {
+    "acceptance_process_stopped": true
+  }
+}

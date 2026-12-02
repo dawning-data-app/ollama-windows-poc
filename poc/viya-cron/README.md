@@ -196,3 +196,55 @@ PYTHONPATH=src uv run --locked python -P -m viya_cron.cas_table_e2e \
 3. 核對結構化答案與來源。核對通過後，確認 Viya Job 的回寫結果。
 
 兩端的實際啟動命令、端點設定與目標結果表會在 `python-implementation` 確認後補入。
+
+## Windows 唯讀 CAS MCP Server
+
+Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
+`http://127.0.0.1:8766/mcp`。服務使用官方 `mcp` 1.30.0 的內建 `FastMCP`，只提供
+`search_cas_table(keyword)`。啟動時指定一張已核准的 CAS 表及查詢欄位。比對沿用
+`CASTableProbe` 的不分大小寫字面搜尋，工具回傳 `caslib`、`table_name` 和
+`matched_rows`。命中列依原列序回傳，日期時間轉為 ISO 8601，缺值為 `null`。
+零筆命中時仍提供表來源，`matched_rows` 為空陣列。
+
+從 `poc/viya-cron/` 開啟 Windows PowerShell。將 `CAS_INPUT_ROOT` 和
+`CAS_CONFIG_FILE` 設成絕對路徑。沿用 [CAS 設定範例](config/.env.example)，CA 路徑
+相對於輸入根目錄。把專用 Bearer token 注入服務及 OpenCode 的執行環境變數
+`VIYA_CAS_MCP_TOKEN`。服務啟動時才從終端隱藏讀入 CAS 密碼。
+
+```powershell
+$env:PYTHONPATH = 'src'
+uv sync --locked
+uv run --locked python -m viya_cron.windows_llm.mcp_server `
+  --input-root $env:CAS_INPUT_ROOT --config $env:CAS_CONFIG_FILE --port 8766 `
+  --caslib '<核准 caslib>' --table-name '<核准表名>' --search-column '<搜尋欄位>'
+```
+
+查多個欄位時重複指定 `--search-column`。將以下 MCP 設定合併進 Windows 同機的
+`opencode.json`。若更換啟動埠，同步更新 URL。
+
+```json
+{
+  "mcp": {
+    "viya-cas": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8766/mcp",
+      "oauth": false,
+      "headers": {"Authorization": "Bearer {env:VIYA_CAS_MCP_TOKEN}"}
+    }
+  }
+}
+```
+
+### 單表唯讀 MCP 的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 單表唯讀 MCP wrapper、SDK 鎖定、啟動與接線說明、離線驗證及本機審查圖件。 |
+| `Out-Of-Scope` | Viya Job HTTPS 入口、排程、CAS 回寫、實機 Windows／CAS、OpenCode 作答驗收及部署。 |
+| `ReadOnly` | Arena CSV MCP、CAS 設定與整合層、`Adapter`、`Searcher`、`CASTableProbe`、Viya Job、HTTPS 契約及既有測試。 |
+| `Written` | `src/viya_cron/windows_llm/mcp_server.py`、`tests/test_mcp_server.py`。本機圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | `README.md`、`pyproject.toml`、`uv.lock`。 |
+| `Goal` | OpenCode 用一個關鍵字取得同次查詢的核准表來源與完整命中列。 |
+| `Non-Goal` | 多表探索、通用 CAS 查詢及業務答案生成。 |
+| `TestCase` | 以合成表及 CAS 替身驗證 loopback MCP 初始化、唯一工具、查詢與來源、零筆、JSON 轉換、參數拒絕、Bearer HTTP 401、獨立 session、錯誤遮蔽與清理。執行完整離線回歸。 |
