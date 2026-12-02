@@ -123,6 +123,49 @@ result = pipeline.run("Q1")
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
+### Q1 透過本機唯讀 MCP 作答
+
+啟動[唯讀 MCP 服務](#windows-唯讀-cas-mcp-server)時，指定與 Python 呼叫端相同的
+核准表，以 `--search-column event` 搜尋。服務回傳同次查詢的表來源、欄名及候選列。
+使用現有同步入口即可取得 Q1 結果。
+
+```python
+import os
+
+from viya_cron.windows_llm.answer_pipeline import AnswerPipeline
+from viya_cron.windows_llm.mcp_table_probe import MCPTableProbe
+from viya_cron.windows_llm.questions.q1.handler import Q1Handler
+
+probe = MCPTableProbe(
+    url="http://127.0.0.1:8766/mcp",
+    token=os.environ["VIYA_CAS_MCP_TOKEN"],
+    caslib=caslib,
+    table_name=table_name,
+)
+pipeline = AnswerPipeline(Q1Handler(probe, caslib=caslib, table_name=table_name))
+result = pipeline.run("Q1")
+```
+
+在異步呼叫端可使用 `await asyncio.to_thread(pipeline.run, "Q1")`。
+新版服務的零筆回應用 `columns` 證明必要欄位。舊版零筆回應保留表來源並回
+`Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗回
+`Indeterminate / query_failed`。合成表的成功案例使用原有 `YYYY-MM-DD` 字串
+和穩定的非空字串 `row_id`。
+
+#### Q1 MCP 接線的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | MCP 探針、固定表與列驗證、Python 組裝範例和本機傳輸驗收。 |
+| `Out-Of-Scope` | OpenCode、Cron、Q2–Q6 作答、結果回寫、正式 Windows／CAS 驗收及部署。 |
+| `ReadOnly` | `AnswerPipeline`、`Q1Handler`、`TableProbe`、直接探針、MCP server、設定、`pyproject.toml` 及 `uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/mcp_table_probe.py`、`tests/test_mcp_answer_pipeline.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁的 Q1 作答專節。 |
+| `Goal` | `run("Q1")` 實際經 MCP 回傳既有作答結果與可核對來源。 |
+| `Non-Goal` | 通用問答框架及正式欄位、日期、列 ID 映射。 |
+| `TestCase` | 驗證實際 loopback MCP 的答案與來源、月份邊界、完整及不足的零筆、舊版回應、查詢失敗、逾時清理與題號分派，並執行完整離線回歸。 |
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。
