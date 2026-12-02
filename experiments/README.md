@@ -34,3 +34,5 @@ PR #11 已將 Viya Job 可匯入的 Q1–Q6 固定題庫合併至 `main`。六�
 PR #12 已將 Windows LLM 的單張 CAS 表查詢合併至 `main`。一次呼叫 `CASTableProbe.probe(...)` 可取得指定表的來源與完整命中列，零筆命中仍保留來源。合併快照的 66 項離線測試通過。合併提交為 `4f55490`，標記為 `viya-cron-cas-probe-v0.1.0`。 [單張 CAS 表查詢驗證摘要](VALIDATION-SUMMARY.md#sas-viya-cron-單張-cas-表查詢) · [PR #12](https://github.com/dawning-data-app/ollama-windows-poc/pull/12)
 
 PR #14 已將 Windows LLM 的 Q1 Python 作答合併至 `main`。Q1 查詢固定表一次，核對活動全名與 2026 年 1 月租期，回傳答案及表、列來源。合併快照的 79 項離線測試通過。合併提交為 `bbe3231`，標記為 `viya-cron-q1-answer-v0.1.0`。 [Q1 作答驗證摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-作答) · [PR #14](https://github.com/dawning-data-app/ollama-windows-poc/pull/14)
+
+PR #15 已將 Viya Cron 整體目標流程圖的 HTML 與 SVG 合併至 `main`。圖上以 Q1 示範從固定題號分派、唯讀查表到答案核對與結果查閱，並標註各段實作狀態。Archify Showcase 9 項檢查與四個桌面尺寸驗收全數通過。合併提交為 `cdd94c9`，標記為 `viya-cron-target-flow-v0.1.0`。 [流程圖驗證摘要](VALIDATION-SUMMARY.md#sas-viya-cron-整體目標流程圖) · [PR #15](https://github.com/dawning-data-app/ollama-windows-poc/pull/15)

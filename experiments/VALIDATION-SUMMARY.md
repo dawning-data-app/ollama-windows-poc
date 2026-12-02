@@ -89,6 +89,18 @@ PR #12 於 2026-12-01 合併至 `main` 並關閉，合併提交為 `4f55490`，�
 
 PR #14 於 2026-12-02 11:27:38（UTC+8）合併至 `main` 並關閉，合併提交為 `bbe3231`，驗收 tag 為 `viya-cron-q1-answer-v0.1.0`。 [PR #14](https://github.com/dawning-data-app/ollama-windows-poc/pull/14)
 
+## SAS Viya Cron 整體目標流程圖
+
+圖上從每小時排程追蹤固定題號、Windows 作答與唯讀查表，再回到 Viya Job 核對、回寫及使用者查閱。固定題庫與 Q1 Python 作答標為已實作並完成離線驗收，唯讀 CAS MCP 標為分支實作。Viya Job 與 Windows 的 HTTPS 往返、Q1 接 MCP、排程、答案核對及業務回寫皆標為規劃中。 [整體目標流程圖](../docs/diagrams/arena-viya-cron-flow.html) · [同版 SVG](../docs/diagrams/arena-viya-cron-flow.svg) · [CAS MCP PR #13](https://github.com/dawning-data-app/ollama-windows-poc/pull/13)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 流程語意 | 通過。從排程追到查閱，核對各段責任與方向。「無法判定」停在入表政策待定，核對失敗與寫入失敗各有記錄原因的分支，確認寫入成功後才接到結果查閱。 |
+| Archify 與桌面檢查 | Showcase 9 項全數通過，零錯誤、零警告。1440×900、1600×1000、1920×1080、2048×1320 均通過版面檢查，並目視核對明暗主題。 |
+| HTML 與 SVG | 通過。從已驗收 HTML 匯出 SVG，核對 12 個節點、13 條接線與標籤一致，並確認合併提交中兩個圖檔的 SHA-256 與驗收收據一致。 |
+
+PR #15 於 2026-12-02 14:40:29（UTC+8）合併至 `main` 並關閉，合併提交為 `cdd94c9`，圖件 tag 為 `viya-cron-target-flow-v0.1.0`。 [PR #15](https://github.com/dawning-data-app/ollama-windows-poc/pull/15)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
