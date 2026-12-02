@@ -46,7 +46,7 @@ Windows LLM 的 `Adapter.fetch(name, caslib=...)` 透過既有 `Reader` 讀取�
 | 讀表與搜尋契約 | 通過。6 項離線案例使用 `Reader` 替身與合成表，涵蓋單次讀取、錯誤傳遞、指定欄位的字面比對、重複列與索引、空表及無效輸入。 [測試程式](../poc/viya-cron/tests/test_windows_llm.py) |
 | 離線回歸 | 通過。分支提交 `b4e399b` 通過 47 項測試。合併提交 `8828439` 重新執行後通過 58 項，涵蓋 CAS E2E 的離線案例。 |
 
-從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。使用實際業務表的搜尋與 Windows LLM HTTPS 接線仍待端對端驗證。
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。後續的真實 CAS 查詢見 [單表唯讀 CAS MCP 驗收](#sas-viya-cron-單表唯讀-cas-mcp)。
 
 PR #10 於 2026-12-01 合併至 `main`，合併提交為 `8828439`，驗收 tag 為 `viya-cron-cas-search-v0.1.0`。 [PR #10](https://github.com/dawning-data-app/ollama-windows-poc/pull/10)
 
@@ -72,9 +72,24 @@ PR #11 於 2026-12-01 合併至 `main`，合併提交為 `4b847d3`，驗收 tag 
 | 單表查詢契約 | 通過。5 項離線測試涵蓋顯式繼承，並用 `Reader` 替身與合成表驗證單次讀取、不同來源的結果配對、完整命中列、空結果結構及例外傳遞。讀取失敗時跳過搜尋。 [測試程式](../poc/viya-cron/tests/test_windows_llm.py) |
 | 離線回歸 | 通過。功能提交 `679e7b9` 的 66 項測試通過。合併提交 `4f55490` 使用既有鎖定環境重跑，66 項全數通過。 |
 
-從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。實際業務表查詢與 Windows LLM HTTPS 接線仍待驗證。
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。
 
 PR #12 於 2026-12-01 合併至 `main` 並關閉，合併提交為 `4f55490`，驗收 tag 為 `viya-cron-cas-probe-v0.1.0`。 [PR #12](https://github.com/dawning-data-app/ollama-windows-poc/pull/12)
+
+## SAS Viya Cron 單表唯讀 CAS MCP
+
+Windows 同機的 MCP 只公開 `search_cas_table(keyword)`。服務查詢啟動設定指定的一張核准表，回傳表來源與完整命中列。`list_tables` 留待後續 topic。 [操作說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| Windows 實機 | 通過。使用鎖定依賴啟動 MCP，OpenCode 顯示 `viya-cas` 已連線。使用 CPython `3.12.12`、SWAT `1.17.2` 與官方 MCP SDK `1.30.0`。 |
+| 真實 CAS | 通過。官方 Python MCP client 完成初始化並只列出 `search_cas_table`。命中 1 筆、五個欄位均符合已知答案。零筆案例保留表來源並回傳空陣列。 |
+| OpenCode 作答 | 通過。2026-12-02 13:49:54 與 14:23:59（UTC+8）分輪核對命中與零筆案例。兩輪皆核對表來源與最終回答，零筆回答清楚說明查詢成功但查無資料。使用 OpenCode `1.19.5`、同機 Ollama `0.40.16`、`qwen3.5:9b`，`reasoningEffort` 為 `none`。 |
+| 離線回歸與清理 | 功能提交 `e69c85a` 的 72 項及合併提交 `8f07d6e` 的 85 項全數通過。替身測試確認發生錯誤時會嘗試結束並關閉已取得的 session。實機驗收後 MCP 程序已停止，CAS 端是否有殘留 session 未獨立查證。 |
+
+實機執行提交為 `e69c85a`。`d88a8a0` 僅新增遮蔽版驗收紀錄，內含分輪時間與判定，已遮蔽內部表名、關鍵字及資料值。 [公開驗收紀錄](../docs/windows-cas-mcp-acceptance.json)
+
+PR #13 於 2026-12-02 14:56:06（UTC+8）合併至 `main` 並關閉，合併提交為 `8f07d6e`，驗收 tag 為 `viya-cron-cas-mcp-v0.1.0`。 [PR #13](https://github.com/dawning-data-app/ollama-windows-poc/pull/13)
 
 ## SAS Viya Cron Q1 作答
 
@@ -85,13 +100,13 @@ PR #12 於 2026-12-01 合併至 `main` 並關閉，合併提交為 `4f55490`，�
 | Q1 作答契約 | 通過。13 項離線測試以合成資料驗證四種結果、月份邊界、表與列來源、查詢或資料錯誤，以及無效或尚未實作題號的零查表行為。狀態及原因使用 `str, Enum`，測試確認字串值與 JSON 輸出。 [測試程式](../poc/viya-cron/tests/test_answer_pipeline.py) |
 | 離線回歸 | 通過。功能分支最後提交 `368abb6` 的 79 項測試通過。合併提交 `bbe3231` 使用既有鎖定環境重跑，79 項全數通過。 |
 
-從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。實際業務表、Windows LLM 的 HTTPS／MCP 接線、排程與結果回寫仍待端對端驗證。
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。Q1 Python 作答流程接入 MCP、該流程的真實業務表、Viya Job 的 HTTPS 往返、排程與結果回寫仍待端對端驗證。
 
 PR #14 於 2026-12-02 11:27:38（UTC+8）合併至 `main` 並關閉，合併提交為 `bbe3231`，驗收 tag 為 `viya-cron-q1-answer-v0.1.0`。 [PR #14](https://github.com/dawning-data-app/ollama-windows-poc/pull/14)
 
 ## SAS Viya Cron 整體目標流程圖
 
-圖上從每小時排程追蹤固定題號、Windows 作答與唯讀查表，再回到 Viya Job 核對、回寫及使用者查閱。固定題庫與 Q1 Python 作答標為已實作並完成離線驗收，唯讀 CAS MCP 標為分支實作。Viya Job 與 Windows 的 HTTPS 往返、Q1 接 MCP、排程、答案核對及業務回寫皆標為規劃中。 [整體目標流程圖](../docs/diagrams/arena-viya-cron-flow.html) · [同版 SVG](../docs/diagrams/arena-viya-cron-flow.svg) · [CAS MCP PR #13](https://github.com/dawning-data-app/ollama-windows-poc/pull/13)
+圖上從每小時排程追蹤固定題號、Windows 作答與唯讀查表，再回到 Viya Job 核對、回寫及使用者查閱。圖件記錄 PR #15 合併時的狀態。固定題庫與 Q1 Python 作答標為已實作並完成離線驗收，當時唯讀 CAS MCP 標為分支實作。Viya Job 與 Windows 的 HTTPS 往返、Q1 接 MCP、排程、答案核對及業務回寫皆標為規劃中。PR #13 隨後合併並收錄唯讀 CAS MCP 的實機驗收。 [整體目標流程圖](../docs/diagrams/arena-viya-cron-flow.html) · [同版 SVG](../docs/diagrams/arena-viya-cron-flow.svg) · [CAS MCP PR #13](https://github.com/dawning-data-app/ollama-windows-poc/pull/13)
 
 | 驗收項目 | 結果與證據 |
 | --- | --- |
