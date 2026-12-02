@@ -100,7 +100,7 @@ PR #13 於 2026-12-02 14:56:06（UTC+8）合併至 `main` 並關閉，合併提�
 | Q1 作答契約 | 通過。13 項離線測試以合成資料驗證四種結果、月份邊界、表與列來源、查詢或資料錯誤，以及無效或尚未實作題號的零查表行為。狀態及原因使用 `str, Enum`，測試確認字串值與 JSON 輸出。 [測試程式](../poc/viya-cron/tests/test_answer_pipeline.py) |
 | 離線回歸 | 通過。功能分支最後提交 `368abb6` 的 79 項測試通過。合併提交 `bbe3231` 使用既有鎖定環境重跑，79 項全數通過。 |
 
-從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。Q1 Python 作答流程接入 MCP、該流程的真實業務表、Viya Job 的 HTTPS 往返、排程與結果回寫仍待端對端驗證。
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。Q1 的 MCP 接線已通過本機驗收。正式 Windows／CAS 業務表驗收、Viya Job 的 HTTPS 往返、排程與結果回寫仍待端對端驗證。 [Q1 MCP 驗收](#sas-viya-cron-q1-經唯讀-mcp-作答)
 
 PR #14 於 2026-12-02 11:27:38（UTC+8）合併至 `main` 並關閉，合併提交為 `bbe3231`，驗收 tag 為 `viya-cron-q1-answer-v0.1.0`。 [PR #14](https://github.com/dawning-data-app/ollama-windows-poc/pull/14)
 
@@ -125,9 +125,23 @@ PR #15 於 2026-12-02 14:40:29（UTC+8）合併至 `main` 並關閉，合併提�
 | 本機 MCP 回應 | 通過。透過實際 loopback Streamable HTTP 與 CAS 替身，核對工具綱要將 `columns` 宣告為必要的字串陣列。命中與零筆都回傳完整欄名，各驗證一次 `table.fetch` 及 session 清理。 |
 | 離線回歸 | 通過。功能提交 `7c1dafd` 與合併提交 `1e9e8c6` 均執行鎖定版完整離線測試，各 85 項通過，涵蓋 Bearer 授權、錯誤遮蔽與清理。 [測試程式](../poc/viya-cron/tests/test_mcp_server.py) |
 
-Windows、真實 CAS 和 OpenCode 的既有實機結果見 [單表唯讀 CAS MCP 驗收](#sas-viya-cron-單表唯讀-cas-mcp)。Q1 Python 入口接入 MCP 仍列為後續驗收。
+既有 Windows、真實 CAS 與 OpenCode 實機驗收，以及 Q1 Python 使用欄位證據的本機驗收，各有紀錄。 [單表唯讀 CAS MCP 驗收](#sas-viya-cron-單表唯讀-cas-mcp) · [Q1 MCP 驗收](#sas-viya-cron-q1-經唯讀-mcp-作答)
 
 PR #16 於 2026-12-02 15:39:56（UTC+8）合併至 `main` 並關閉，合併提交為 `1e9e8c6`，驗收 tag 為 `viya-cron-mcp-column-evidence-v0.1.0`。 [PR #16](https://github.com/dawning-data-app/ollama-windows-poc/pull/16)
+
+## SAS Viya Cron Q1 經唯讀 MCP 作答
+
+`AnswerPipeline.run("Q1")` 可透過注入的 `MCPTableProbe`，經同機 Streamable HTTP 呼叫 `search_cas_table`，查詢固定核准表。探針核對表來源、欄名與候選列後交給既有 Q1 判定。成功結果保留廠商、活動類型、原始 `YYYY-MM-DD` 起訖日及同次表、列來源。 [Python 組裝範例](../poc/viya-cron/README.md#q1-透過本機唯讀-mcp-作答)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| Q1 本機端到端 | 通過。11 項新案例從 Python 入口走實際 loopback MCP 和合成 CAS 替身，驗證 1 月首尾、原始日期、列 ID、單次工具呼叫與讀表、多筆和題號分派。 |
+| 零筆與失敗 | 通過。欄位齊全的零筆回 `NoMatch`。來源欄位不足或舊版零筆回 `invalid_source_data`，附可信表來源。來源不符、列鍵矛盾、授權或逾時回 `query_failed`，並驗證 CAS 讀取完成後會清理 session。 |
+| 離線回歸 | 通過。功能提交 `9c7bc71` 與合併提交 `24d7af7` 均在鎖定環境執行完整離線測試，各 96 項通過。 [測試程式](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。正式 Windows／CAS 欄位、日期及列 ID 對照待實機驗收。
+
+PR #17 於 2026-12-02 16:17:12（UTC+8）合併至 `main` 並關閉，合併提交為 `24d7af7`，驗收 tag 為 `viya-cron-q1-mcp-answer-v0.1.0`。 [PR #17](https://github.com/dawning-data-app/ollama-windows-poc/pull/17)
 
 ## Local Excel POC
 

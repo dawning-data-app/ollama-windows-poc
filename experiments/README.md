@@ -40,3 +40,5 @@ PR #14 已將 Windows LLM 的 Q1 Python 作答合併至 `main`。Q1 查詢固定
 PR #15 已將 Viya Cron 整體目標流程圖的 HTML 與 SVG 合併至 `main`。圖上以 Q1 示範從固定題號分派、唯讀查表到答案核對與結果查閱，並標註各段實作狀態。Archify Showcase 9 項檢查與四個桌面尺寸驗收全數通過。合併提交為 `cdd94c9`，標記為 `viya-cron-target-flow-v0.1.0`。 [流程圖驗證摘要](VALIDATION-SUMMARY.md#sas-viya-cron-整體目標流程圖) · [PR #15](https://github.com/dawning-data-app/ollama-windows-poc/pull/15)
 
 PR #16 已將唯讀 MCP 的來源欄名合併至 `main`。`search_cas_table(keyword)` 的成功回應包含同次查詢的 `columns`，零筆也保留表來源與欄名。合併提交 `1e9e8c6` 重跑 85 項離線測試全數通過，標記為 `viya-cron-mcp-column-evidence-v0.1.0`。 [欄名驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-唯讀-mcp-來源欄名) · [PR #16](https://github.com/dawning-data-app/ollama-windows-poc/pull/16)
+
+PR #17 已將 Q1 Python 接入本機唯讀 MCP 並合併至 `main`。`AnswerPipeline.run("Q1")` 可經 MCP 查詢固定核准表，回傳原始租期與可核對的表、列來源。合併提交 `24d7af7` 重跑 96 項離線測試全數通過，標記為 `viya-cron-q1-mcp-answer-v0.1.0`。 [Q1 MCP 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-經唯讀-mcp-作答) · [PR #17](https://github.com/dawning-data-app/ollama-windows-poc/pull/17)
