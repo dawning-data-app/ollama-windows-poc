@@ -76,6 +76,19 @@ PR #11 於 2026-12-01 合併至 `main`，合併提交為 `4b847d3`，驗收 tag 
 
 PR #12 於 2026-12-01 合併至 `main` 並關閉，合併提交為 `4f55490`，驗收 tag 為 `viya-cron-cas-probe-v0.1.0`。 [PR #12](https://github.com/dawning-data-app/ollama-windows-poc/pull/12)
 
+## SAS Viya Cron Q1 作答
+
+`AnswerPipeline.run("Q1")` 呼叫 `Q1Handler`，讀取固定表一次，核對 `2026Energy演唱會` 的完整名稱及租期是否涵蓋 2026 年 1 月任一天。合成資料驗收取得用心音樂國際有限公司、娛樂、`2026-01-05` 至 `2026-01-11`，並核對同次查詢的 caslib、表名及列 ID。 [Q1 Python 使用範例](../poc/viya-cron/README.md#windows-llm-的-q1-作答)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| Q1 作答契約 | 通過。13 項離線測試以合成資料驗證四種結果、月份邊界、表與列來源、查詢或資料錯誤，以及無效或尚未實作題號的零查表行為。狀態及原因使用 `str, Enum`，測試確認字串值與 JSON 輸出。 [測試程式](../poc/viya-cron/tests/test_answer_pipeline.py) |
+| 離線回歸 | 通過。功能分支最後提交 `368abb6` 的 79 項測試通過。合併提交 `bbe3231` 使用既有鎖定環境重跑，79 項全數通過。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。實際業務表、Windows LLM 的 HTTPS／MCP 接線、排程與結果回寫仍待端對端驗證。
+
+PR #14 於 2026-12-02 11:27:38（UTC+8）合併至 `main` 並關閉，合併提交為 `bbe3231`，驗收 tag 為 `viya-cron-q1-answer-v0.1.0`。 [PR #14](https://github.com/dawning-data-app/ollama-windows-poc/pull/14)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
