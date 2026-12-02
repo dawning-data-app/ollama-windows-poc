@@ -116,6 +116,19 @@ PR #14 於 2026-12-02 11:27:38（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #15 於 2026-12-02 14:40:29（UTC+8）合併至 `main` 並關閉，合併提交為 `cdd94c9`，圖件 tag 為 `viya-cron-target-flow-v0.1.0`。 [PR #15](https://github.com/dawning-data-app/ollama-windows-poc/pull/15)
 
+## SAS Viya Cron 唯讀 MCP 來源欄名
+
+`search_cas_table(keyword)` 的成功回應包含 `caslib`、`table_name`、`columns` 與 `matched_rows`。`columns` 取自同次查詢的候選表，依來源順序列出唯一字串欄名。命中列的鍵集合與欄名一致。零筆命中時回傳表來源和欄名，`matched_rows` 為空陣列。比對完整回應鍵集合的呼叫端須納入 `columns`。 [公開契約](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 本機 MCP 回應 | 通過。透過實際 loopback Streamable HTTP 與 CAS 替身，核對工具綱要將 `columns` 宣告為必要的字串陣列。命中與零筆都回傳完整欄名，各驗證一次 `table.fetch` 及 session 清理。 |
+| 離線回歸 | 通過。功能提交 `7c1dafd` 與合併提交 `1e9e8c6` 均執行鎖定版完整離線測試，各 85 項通過，涵蓋 Bearer 授權、錯誤遮蔽與清理。 [測試程式](../poc/viya-cron/tests/test_mcp_server.py) |
+
+Windows、真實 CAS 和 OpenCode 的既有實機結果見 [單表唯讀 CAS MCP 驗收](#sas-viya-cron-單表唯讀-cas-mcp)。Q1 Python 入口接入 MCP 仍列為後續驗收。
+
+PR #16 於 2026-12-02 15:39:56（UTC+8）合併至 `main` 並關閉，合併提交為 `1e9e8c6`，驗收 tag 為 `viya-cron-mcp-column-evidence-v0.1.0`。 [PR #16](https://github.com/dawning-data-app/ollama-windows-poc/pull/16)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
