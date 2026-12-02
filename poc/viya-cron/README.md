@@ -14,7 +14,7 @@ uv run --locked python --version
 
 ## 後續程式目錄
 
-以下目錄供 `python-implementation` 使用。`viya_job/` 已提供固定題庫，兩端執行入口留待後續接線，測試放在 `tests/`。
+以下目錄供 `python-implementation` 使用。`viya_job/` 已提供固定題庫與結果 Writer，兩端執行入口留待後續接線，測試放在 `tests/`。
 
 ```text
 src/viya_cron/
@@ -31,7 +31,8 @@ src/viya_cron/
 │       ├── gateway.py
 │       └── protocols.py
 ├── viya_job/
-│   └── question_prompts.py
+│   ├── question_prompts.py
+│   └── writer.py
 └── windows_llm/
     └── .gitkeep
 ```
@@ -42,7 +43,7 @@ src/viya_cron/
 | `src/viya_cron/integration/connection/` | 共用 CAS session 的建立與關閉。 |
 | `src/viya_cron/integration/config/` | 設定載入、驗證與資料模型。 |
 | `src/viya_cron/integration/table/` | CAS 表格存取。 |
-| `src/viya_cron/viya_job/` | 提供固定業務問題。後續 SAS Viya Job 入口會透過 HTTPS 送出問題，核對答案與來源後回寫結果。 |
+| `src/viya_cron/viya_job/` | 提供固定業務問題，並將已核對的結果寫入 CAS session 暫存表及讀回比對。 |
 | `src/viya_cron/windows_llm/` | Windows LLM HTTPS 端點的獨立入口，查詢核准來源並回傳結構化答案。僅透過 MCP 查詢時，入口不載入 SWAT。 |
 
 表格 Gateway 使用鎖定的 pandas 3.1.1 與 SWAT 1.17.2。`Gateway` 明確繼承 `Reader` 與 `Writer`，並接收呼叫端已開啟的 CAS session。接入 Viya Job 前，以隔離的 session 表驗證指定部署的表格權限、讀寫與清理。連線與清理的既有證據見 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
@@ -187,6 +188,65 @@ PYTHONPATH=src uv run --offline --locked python -c 'from viya_cron.viya_job.ques
 | `Goal` | Viya Job 能匯入六筆依題號排序的業務問題，每題皆有唯一且固定的 ID。 |
 | `Non-Goal` | 通用題庫管理，以及實際作答與回寫驗收。 |
 | `TestCase` | 離線匯入、六個題號唯一且順序正確、題文非空、Q1 與 Q2 全文正確、Q3–Q6 與原題庫一致。 |
+
+## Viya Job Writer
+
+Writer 接收上游已核對的題號、OpenCode 答案原文與一筆以上的 CAS 來源。上游從 MCP 回應取得
+`caslib`、`table_name`，並從 `matched_rows` 的 `row_id` 欄位取值。來源列 ID 須穩定，並保留原型別。
+`"005"` 與 `5` 在結果 JSON 中仍可區分。呼叫端另行提供寫入的 caslib 與表名，並管理 CAS session。
+
+每次寫入建立一張 session 暫存表，包含一列 `question_id`、`answer_text`、`sources_json`。
+SWAT 經 REST 讀回 CAS 文字欄位時會去除尾端空白。Writer 在上傳前以 `rstrip()` 去除
+答案尾端的空白字元，保留開頭空白及內部換行，並在同一個 session 讀回整表精確比對
+處理後的答案和 `sources_json`。上傳未獲確認時拋出 `WriterWriteError`，暫存表可能已建立。
+上傳成功後，讀回失敗或資料不符時拋出
+`WriterReadbackError`。重新驗收時請開啟新 session 並使用新表名。
+
+### 手動驗收 Q1 暫存表
+
+沿用既有 CAS 設定與已核准的測試 caslib。在終端設定 `CAS_INPUT_ROOT`、
+`CAS_CONFIG_FILE`、`CAS_TEST_CASLIB` 並從 `poc/viya-cron/` 執行。 [CAS 設定方式](#手動驗收-cas-登入與暫存表)
+範例使用合成來源，覆蓋答案首尾空白、繁中多行回答、多筆來源及不同型別的列 ID。
+
+```sh
+PYTHONPATH=src uv run --locked python -P - <<'PY'
+from getpass import GetPassWarning, getpass
+from os import environ
+from uuid import uuid4
+import warnings
+
+from swat import CAS
+
+from viya_cron.integration.config.loader import Loader
+from viya_cron.integration.config.models import Config
+from viya_cron.integration.connection.factory import Factory
+from viya_cron.integration.table.gateway import Gateway
+from viya_cron.viya_job.writer import AnswerSourceRef, VerifiedAnswer, Writer
+
+config = Config.create(Loader.load(environ["CAS_CONFIG_FILE"]))
+caslib = environ["CAS_TEST_CASLIB"]
+with warnings.catch_warnings():
+    warnings.simplefilter("error", GetPassWarning)
+    password = getpass("SAS Viya password: ")
+provider = Factory(CAS, input_root=environ["CAS_INPUT_ROOT"]).create(config, password)
+
+answer = VerifiedAnswer(
+    question_id="Q1",
+    answer_text=" 廠商：用心音樂國際有限公司\n活動類型：娛樂\n租期：2026-01-05 至 2026-01-11 ",
+    sources=(
+        AnswerSourceRef("SYNTHETIC", "Events", "005"),
+        AnswerSourceRef("SYNTHETIC", "Rentals", 5),
+    ),
+)
+table_name = f"answer_{uuid4().hex[:24]}"
+with provider.connect() as session:
+    Writer(Gateway(session)).write(answer, caslib=caslib, table_name=table_name)
+
+print(f"{table_name} 寫入、讀回比對與 session 清理均成功")
+PY
+```
+
+實際業務表是否提供穩定的文字 `row_id` 仍待驗證。
 
 ## CAS 表格存取工作契約
 
