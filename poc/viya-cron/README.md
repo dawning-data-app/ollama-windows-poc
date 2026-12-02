@@ -83,6 +83,46 @@ def find_events(session: CAS, *, caslib: str, table_name: str, keyword: str) -> 
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
+## Windows LLM 的 Q1 作答
+
+呼叫端提供一張已核准的表。Q1 從 `event` 欄找候選資料，再核對完整活動名稱 `2026Energy演唱會`。租期只要涵蓋 2026 年 1 月任一天即符合，回傳原始起訖日與同次查詢的來源。合成表使用 `event`、`vendor`、`event_type`、`rental_start`、`rental_end`、`row_id`，日期為 `YYYY-MM-DD`，列 ID 為表內唯一且穩定的非空字串。
+
+```python
+from viya_cron.windows_llm.adapter import Adapter
+from viya_cron.windows_llm.answer_pipeline import AnswerPipeline
+from viya_cron.windows_llm.questions.q1.handler import Q1Handler
+from viya_cron.windows_llm.searcher import Searcher
+from viya_cron.windows_llm.table_probe import CASTableProbe
+
+# reader 由呼叫端提供，可使用合成 Reader 離線驗收。
+probe = CASTableProbe(Adapter(reader), Searcher(columns=("event",)))
+pipeline = AnswerPipeline(Q1Handler(probe, caslib=caslib, table_name=table_name))
+result = pipeline.run("Q1")
+```
+
+| 狀態 | 結果 |
+| --- | --- |
+| `Answered` | 廠商、活動類型、租用起訖日，以及 caslib、表名與列 ID。 |
+| `NoMatch` | 查無符合的紀錄，回傳 caslib 與表名。 |
+| `Indeterminate` | 查詢失敗、來源資料不足或多筆符合，附原因。查詢已回傳時附 caslib 與表名。 |
+| `Failed` | 無效題號或題號尚未實作，保留原始題號並附原因。查表次數為零。 |
+
+| 欄位 | `python-implementation` topic 邊界 |
+| --- | --- |
+| `In-Scope` | 題號分派、Q1 固定單表唯讀查詢、活動與月份核對、答案與來源組裝、離線驗收及本機審查圖件。 |
+| `Out-Of-Scope` | Q2–Q6 作答、動態選表、模型生成、HTTPS／MCP 接線、排程、實機 CAS 驗收、結果回寫及部署。 |
+| `ReadOnly` | 固定題庫、`TableProbe`、`Adapter`、`Searcher`、CAS 存取及 session 管理、HTTPS 契約、設定、依賴與鎖檔。 |
+| `Written` | `src/viya_cron/windows_llm/answer_pipeline.py`、`src/viya_cron/windows_llm/questions/q1/handler.py`、`tests/test_answer_pipeline.py`。審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁的 Q1 作答專節。 |
+| `Goal` | 由 `run("Q1")` 取得可追溯的答案，或取得可區分的查詢結果與原因。 |
+| `Non-Goal` | 通用問答框架、遠端服務、正式業務表接線及資料遷移。 |
+| `TestCase` | 用合成 Reader 和既有 `CASTableProbe` 驗證四種結果、表與列來源、月份邊界、失敗時的查表次數與完整離線回歸。 |
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。
