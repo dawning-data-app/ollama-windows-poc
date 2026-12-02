@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal, Protocol
+from typing import Protocol
 
 
 class QuestionId(str, Enum):
@@ -14,14 +14,23 @@ class QuestionId(str, Enum):
     Q6 = "Q6"
 
 
-type AnswerStatus = Literal["Answered", "NoMatch", "Indeterminate", "Failed"]
-type AnswerReason = Literal[
-    "query_failed",
-    "invalid_source_data",
-    "multiple_matches",
-    "invalid_question_id",
-    "unsupported_question_id",
-]
+class AnswerStatus(str, Enum):
+    ANSWERED = "Answered"
+    NO_MATCH = "NoMatch"
+    INDETERMINATE = "Indeterminate"
+    FAILED = "Failed"
+
+    __str__ = str.__str__
+
+
+class AnswerReason(str, Enum):
+    QUERY_FAILED = "query_failed"
+    INVALID_SOURCE_DATA = "invalid_source_data"
+    MULTIPLE_MATCHES = "multiple_matches"
+    INVALID_QUESTION_ID = "invalid_question_id"
+    UNSUPPORTED_QUESTION_ID = "unsupported_question_id"
+
+    __str__ = str.__str__
 
 
 @dataclass(frozen=True)
@@ -79,7 +88,11 @@ class AnswerPipeline:
                 ...
             case _:
                 return AnswerResult(
-                    question_id, "Failed", reason="invalid_question_id"
+                    question_id,
+                    AnswerStatus.FAILED,
+                    reason=AnswerReason.INVALID_QUESTION_ID,
                 )
 
-        return AnswerResult(question_id, "Failed", reason="unsupported_question_id")
+        return AnswerResult(
+            question_id, AnswerStatus.FAILED, reason=AnswerReason.UNSUPPORTED_QUESTION_ID
+        )

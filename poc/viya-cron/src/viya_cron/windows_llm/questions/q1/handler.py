@@ -3,8 +3,10 @@
 from datetime import date
 
 from viya_cron.windows_llm.answer_pipeline import (
+    AnswerReason,
     AnswerResult,
     AnswerSource,
+    AnswerStatus,
     QuestionHandler,
     QuestionId,
     RentalAnswer,
@@ -39,18 +41,26 @@ class Q1Handler(QuestionHandler):
                 caslib=self._caslib, table_name=self._table_name, keyword=_EVENT
             )
         except Exception:
-            return AnswerResult(question_id, "Indeterminate", reason="query_failed")
+            return AnswerResult(
+                question_id, AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED
+            )
 
         source = AnswerSource(result.caslib, result.table_name)
         rows = result.matched_rows
         if not set(_COLUMNS).issubset(rows.columns):
             return AnswerResult(
-                question_id, "Indeterminate", source=source, reason="invalid_source_data"
+                question_id,
+                AnswerStatus.INDETERMINATE,
+                source=source,
+                reason=AnswerReason.INVALID_SOURCE_DATA,
             )
         candidates = rows.loc[:, list(_COLUMNS)]
         if tuple(candidates.columns) != _COLUMNS:
             return AnswerResult(
-                question_id, "Indeterminate", source=source, reason="invalid_source_data"
+                question_id,
+                AnswerStatus.INDETERMINATE,
+                source=source,
+                reason=AnswerReason.INVALID_SOURCE_DATA,
             )
 
         matches = []
@@ -68,19 +78,22 @@ class Q1Handler(QuestionHandler):
             except ValueError:
                 return AnswerResult(
                     question_id,
-                    "Indeterminate",
+                    AnswerStatus.INDETERMINATE,
                     source=source,
-                    reason="invalid_source_data",
+                    reason=AnswerReason.INVALID_SOURCE_DATA,
                 )
 
             if start <= _MONTH_END and end >= _MONTH_START:
                 matches.append((vendor, event_type, rental_start, rental_end, row_id))
 
         if not matches:
-            return AnswerResult(question_id, "NoMatch", source=source)
+            return AnswerResult(question_id, AnswerStatus.NO_MATCH, source=source)
         if len(matches) > 1:
             return AnswerResult(
-                question_id, "Indeterminate", source=source, reason="multiple_matches"
+                question_id,
+                AnswerStatus.INDETERMINATE,
+                source=source,
+                reason=AnswerReason.MULTIPLE_MATCHES,
             )
 
         vendor, event_type, rental_start, rental_end, row_id = matches[0]
@@ -89,11 +102,14 @@ class Q1Handler(QuestionHandler):
             for value in (vendor, event_type, row_id)
         ):
             return AnswerResult(
-                question_id, "Indeterminate", source=source, reason="invalid_source_data"
+                question_id,
+                AnswerStatus.INDETERMINATE,
+                source=source,
+                reason=AnswerReason.INVALID_SOURCE_DATA,
             )
         return AnswerResult(
             question_id,
-            "Answered",
+            AnswerStatus.ANSWERED,
             answer=RentalAnswer(vendor, event_type, rental_start, rental_end),
             source=AnswerSource(source.caslib, source.table_name, row_id),
         )

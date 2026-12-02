@@ -1,5 +1,6 @@
 """Offline Q1 answer and source contract through the Python entry point."""
 
+import json
 import unittest
 from unittest.mock import Mock
 
@@ -9,8 +10,10 @@ from viya_cron.integration.table.protocols import Reader
 from viya_cron.windows_llm.adapter import Adapter
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerPipeline,
+    AnswerReason,
     AnswerResult,
     AnswerSource,
+    AnswerStatus,
     QuestionHandler,
     RentalAnswer,
 )
@@ -37,6 +40,30 @@ class AnswerPipelineTests(unittest.TestCase):
             Q1Handler(probe, caslib=_SOURCE.caslib, table_name=_SOURCE.table_name)
         )
 
+    def test_result_enums_keep_existing_string_values(self) -> None:
+        result = self.pipeline.run("Q2")
+
+        self.assertIs(result.status, AnswerStatus.FAILED)
+        self.assertIs(result.reason, AnswerReason.UNSUPPORTED_QUESTION_ID)
+        self.assertEqual(
+            [str(status) for status in AnswerStatus],
+            ["Answered", "NoMatch", "Indeterminate", "Failed"],
+        )
+        self.assertEqual(
+            [str(reason) for reason in AnswerReason],
+            [
+                "query_failed",
+                "invalid_source_data",
+                "multiple_matches",
+                "invalid_question_id",
+                "unsupported_question_id",
+            ],
+        )
+        self.assertEqual(
+            json.dumps([result.status, result.reason]),
+            '["Failed", "unsupported_question_id"]',
+        )
+
     def test_q1_explicitly_inherits_question_handler(self) -> None:
         self.assertIn(QuestionHandler, Q1Handler.__bases__)
 
@@ -60,7 +87,7 @@ class AnswerPipelineTests(unittest.TestCase):
             self.pipeline.run("Q1"),
             AnswerResult(
                 "Q1",
-                "Answered",
+                AnswerStatus.ANSWERED,
                 answer=RentalAnswer(
                     "用心音樂國際有限公司", "娛樂", "2026-01-05", "2026-01-11"
                 ),
@@ -94,7 +121,7 @@ class AnswerPipelineTests(unittest.TestCase):
 
                 result = self.pipeline.run("Q1")
 
-                self.assertEqual(result.status, "Answered")
+                self.assertEqual(result.status, AnswerStatus.ANSWERED)
                 self.assertEqual(
                     result.answer, RentalAnswer("用心音樂國際有限公司", "娛樂", start, end)
                 )
@@ -113,7 +140,8 @@ class AnswerPipelineTests(unittest.TestCase):
                 self.reader.read.return_value = DataFrame(rows, columns=tuple(_ROW))
 
                 self.assertEqual(
-                    self.pipeline.run("Q1"), AnswerResult("Q1", "NoMatch", source=_SOURCE)
+                    self.pipeline.run("Q1"),
+                    AnswerResult("Q1", AnswerStatus.NO_MATCH, source=_SOURCE),
                 )
                 self.reader.read.assert_called_once_with(
                     "ArenaBookings", caslib="Synthetic"
@@ -124,7 +152,9 @@ class AnswerPipelineTests(unittest.TestCase):
 
         self.assertEqual(
             self.pipeline.run("Q1"),
-            AnswerResult("Q1", "Indeterminate", reason="query_failed"),
+            AnswerResult(
+                "Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED
+            ),
         )
         self.reader.read.assert_called_once_with("ArenaBookings", caslib="Synthetic")
 
@@ -137,7 +167,10 @@ class AnswerPipelineTests(unittest.TestCase):
                 self.assertEqual(
                     self.pipeline.run("Q1"),
                     AnswerResult(
-                        "Q1", "Indeterminate", source=_SOURCE, reason="invalid_source_data"
+                        "Q1",
+                        AnswerStatus.INDETERMINATE,
+                        source=_SOURCE,
+                        reason=AnswerReason.INVALID_SOURCE_DATA,
                     ),
                 )
 
@@ -156,7 +189,10 @@ class AnswerPipelineTests(unittest.TestCase):
                 self.assertEqual(
                     self.pipeline.run("Q1"),
                     AnswerResult(
-                        "Q1", "Indeterminate", source=_SOURCE, reason="invalid_source_data"
+                        "Q1",
+                        AnswerStatus.INDETERMINATE,
+                        source=_SOURCE,
+                        reason=AnswerReason.INVALID_SOURCE_DATA,
                     ),
                 )
 
@@ -168,7 +204,10 @@ class AnswerPipelineTests(unittest.TestCase):
                 self.assertEqual(
                     self.pipeline.run("Q1"),
                     AnswerResult(
-                        "Q1", "Indeterminate", source=_SOURCE, reason="invalid_source_data"
+                        "Q1",
+                        AnswerStatus.INDETERMINATE,
+                        source=_SOURCE,
+                        reason=AnswerReason.INVALID_SOURCE_DATA,
                     ),
                 )
 
@@ -177,7 +216,12 @@ class AnswerPipelineTests(unittest.TestCase):
 
         self.assertEqual(
             self.pipeline.run("Q1"),
-            AnswerResult("Q1", "Indeterminate", source=_SOURCE, reason="multiple_matches"),
+            AnswerResult(
+                "Q1",
+                AnswerStatus.INDETERMINATE,
+                source=_SOURCE,
+                reason=AnswerReason.MULTIPLE_MATCHES,
+            ),
         )
         self.reader.read.assert_called_once_with("ArenaBookings", caslib="Synthetic")
 
@@ -186,7 +230,9 @@ class AnswerPipelineTests(unittest.TestCase):
 
         self.assertEqual(
             self.pipeline.run("Q1"),
-            AnswerResult("Q1", "Indeterminate", reason="query_failed"),
+            AnswerResult(
+                "Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED
+            ),
         )
         self.reader.read.assert_called_once_with("ArenaBookings", caslib="Synthetic")
 
@@ -194,12 +240,12 @@ class AnswerPipelineTests(unittest.TestCase):
         for question_id in ("q1", "Q9", "Q2", "Q3", "Q4", "Q5", "Q6"):
             with self.subTest(question_id=question_id):
                 reason = (
-                    "invalid_question_id"
+                    AnswerReason.INVALID_QUESTION_ID
                     if question_id in ("q1", "Q9")
-                    else "unsupported_question_id"
+                    else AnswerReason.UNSUPPORTED_QUESTION_ID
                 )
                 self.assertEqual(
                     self.pipeline.run(question_id),
-                    AnswerResult(question_id, "Failed", reason=reason),
+                    AnswerResult(question_id, AnswerStatus.FAILED, reason=reason),
                 )
                 self.reader.read.assert_not_called()
