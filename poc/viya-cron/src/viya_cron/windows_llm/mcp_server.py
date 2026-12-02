@@ -35,6 +35,7 @@ _TOKEN_ENV = "VIYA_CAS_MCP_TOKEN"
 class _SearchResult(TypedDict):
     caslib: str
     table_name: str
+    columns: list[str]
     matched_rows: list[dict[str, object]]
 
 
@@ -93,12 +94,21 @@ def create_server(
         with provider.connect() as session:
             probe = CASTableProbe(Adapter(Gateway(session)), searcher)
             result = probe.probe(caslib=caslib, table_name=table_name, keyword=keyword)
+            column_index = result.matched_rows.columns
+            columns = column_index.tolist()
+            if not column_index.is_unique or not all(isinstance(column, str) for column in columns):
+                raise ValueError("CAS column names must be unique strings.")
             rows = json.loads(
                 result.matched_rows.to_json(
                     orient="records", date_format="iso", date_unit="ns", double_precision=15,
                 )
             )
-        return {"caslib": result.caslib, "table_name": result.table_name, "matched_rows": rows}
+        return {
+            "caslib": result.caslib,
+            "table_name": result.table_name,
+            "columns": columns,
+            "matched_rows": rows,
+        }
 
     @server.tool(name=_TOOL_NAME)
     async def search_cas_table(keyword: str) -> _SearchResult:
