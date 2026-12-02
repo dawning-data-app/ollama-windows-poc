@@ -33,7 +33,8 @@ class ViyaJobWriterTests(unittest.TestCase):
             AnswerSourceRef("Other", "Rentals", 5),
             AnswerSourceRef("Other", "Rentals", 0),
         )
-        self.answer = VerifiedAnswer("Q2", ' 已核對「場地」\n第二行有引號："確認" ', self.sources)
+        self.expected_answer_text = ' 已核對「場地」\n第二行有引號："確認"'
+        self.answer = VerifiedAnswer("Q2", self.expected_answer_text + " \t\n", self.sources)
         self.source_rows = [
             {"caslib": "租用資料", "table_name": "Events", "row_id": "005"},
             {"caslib": "Other", "table_name": "Rentals", "row_id": 5},
@@ -42,7 +43,7 @@ class ViyaJobWriterTests(unittest.TestCase):
         self.readback = SASDataFrame(
             {
                 "question_id": ["Q2"],
-                "answer_text": [self.answer.answer_text],
+                "answer_text": [self.expected_answer_text],
                 "sources_json": [json.dumps(self.source_rows, ensure_ascii=False)],
             },
             dtype="str",
@@ -66,7 +67,7 @@ class ViyaJobWriterTests(unittest.TestCase):
         self.assertEqual(len(frame), 1)
         question_id, answer_text, sources_json = frame.iloc[0]
         self.assertEqual(question_id, "Q2")
-        self.assertEqual(answer_text, self.answer.answer_text)
+        self.assertEqual(answer_text, self.expected_answer_text)
         self.assertEqual(json.loads(sources_json), self.source_rows)
         self.assertIn("租用資料", sources_json)
         self.session.retrieve.assert_called_once_with(
@@ -116,8 +117,10 @@ class ViyaJobWriterTests(unittest.TestCase):
             "column order": self.readback[["answer_text", "question_id", "sources_json"]],
             "empty": self.readback.iloc[:0],
             "extra row": concat([self.readback, self.readback]),
-            "changed answer": self.readback.assign(answer_text=self.answer.answer_text.strip()),
+            "missing leading space": self.readback.assign(answer_text=self.expected_answer_text.lstrip()),
+            "unexpected trailing whitespace": self.readback.assign(answer_text=self.answer.answer_text),
             "changed sources": self.readback.assign(sources_json="[]"),
+            "changed JSON whitespace": self.readback.assign(sources_json=self.readback["sources_json"] + " "),
         }
         for mismatch, frame in frames.items():
             with self.subTest(mismatch=mismatch):

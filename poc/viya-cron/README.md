@@ -153,15 +153,17 @@ Writer 接收上游已核對的題號、OpenCode 答案原文與一筆以上的 
 `"005"` 與 `5` 在結果 JSON 中仍可區分。呼叫端另行提供寫入的 caslib 與表名，並管理 CAS session。
 
 每次寫入建立一張 session 暫存表，包含一列 `question_id`、`answer_text`、`sources_json`。
-Writer 在同一個 session 讀回整表並比對，保留答案中的繁體中文、換行與空白。上傳未獲確認時
-拋出 `WriterWriteError`，暫存表可能已建立。上傳成功後，讀回失敗或資料不符時拋出
+SWAT 經 REST 讀回 CAS 文字欄位時會去除尾端空白。Writer 在上傳前以 `rstrip()` 去除
+答案尾端的空白字元，保留開頭空白及內部換行，並在同一個 session 讀回整表精確比對
+處理後的答案和 `sources_json`。上傳未獲確認時拋出 `WriterWriteError`，暫存表可能已建立。
+上傳成功後，讀回失敗或資料不符時拋出
 `WriterReadbackError`。重新驗收時請開啟新 session 並使用新表名。
 
 ### 手動驗收 Q1 暫存表
 
 沿用既有 CAS 設定與已核准的測試 caslib。在終端設定 `CAS_INPUT_ROOT`、
 `CAS_CONFIG_FILE`、`CAS_TEST_CASLIB` 並從 `poc/viya-cron/` 執行。 [CAS 設定方式](#手動驗收-cas-登入與暫存表)
-範例使用合成來源，覆蓋繁中多行回答、多筆來源及不同型別的列 ID。
+範例使用合成來源，覆蓋答案首尾空白、繁中多行回答、多筆來源及不同型別的列 ID。
 
 ```sh
 PYTHONPATH=src uv run --locked python -P - <<'PY'
@@ -187,7 +189,7 @@ provider = Factory(CAS, input_root=environ["CAS_INPUT_ROOT"]).create(config, pas
 
 answer = VerifiedAnswer(
     question_id="Q1",
-    answer_text="廠商：用心音樂國際有限公司\n活動類型：娛樂\n租期：2026-01-05 至 2026-01-11",
+    answer_text=" 廠商：用心音樂國際有限公司\n活動類型：娛樂\n租期：2026-01-05 至 2026-01-11 ",
     sources=(
         AnswerSourceRef("SYNTHETIC", "Events", "005"),
         AnswerSourceRef("SYNTHETIC", "Rentals", 5),
@@ -201,7 +203,7 @@ print(f"{table_name} 寫入、讀回比對與 session 清理均成功")
 PY
 ```
 
-待驗證項目為多行繁中與來源 JSON 的實機往返，以及實際業務表是否提供穩定的文字 `row_id`。
+實際業務表是否提供穩定的文字 `row_id` 仍待驗證。
 
 ## CAS 表格存取工作契約
 

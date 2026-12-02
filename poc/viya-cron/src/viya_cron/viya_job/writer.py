@@ -54,7 +54,8 @@ class Writer:
         expected = DataFrame(
             {
                 "question_id": [result.question_id],
-                "answer_text": [result.answer_text],
+                # SWAT strips trailing whitespace from CAS text during REST readback.
+                "answer_text": [result.answer_text.rstrip()],
                 "sources_json": [sources_json],
             },
             dtype=object,
