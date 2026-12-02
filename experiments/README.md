@@ -42,3 +42,5 @@ PR #15 已將 Viya Cron 整體目標流程圖的 HTML 與 SVG 合併至 `main`�
 PR #16 已將唯讀 MCP 的來源欄名合併至 `main`。`search_cas_table(keyword)` 的成功回應包含同次查詢的 `columns`，零筆也保留表來源與欄名。合併提交 `1e9e8c6` 重跑 85 項離線測試全數通過，標記為 `viya-cron-mcp-column-evidence-v0.1.0`。 [欄名驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-唯讀-mcp-來源欄名) · [PR #16](https://github.com/dawning-data-app/ollama-windows-poc/pull/16)
 
 PR #17 已將 Q1 Python 接入本機唯讀 MCP 並合併至 `main`。`AnswerPipeline.run("Q1")` 可經 MCP 查詢固定核准表，回傳原始租期與可核對的表、列來源。合併提交 `24d7af7` 重跑 96 項離線測試全數通過，標記為 `viya-cron-q1-mcp-answer-v0.1.0`。 [Q1 MCP 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-經唯讀-mcp-作答) · [PR #17](https://github.com/dawning-data-app/ollama-windows-poc/pull/17)
+
+PR #18 已將 Viya Job Writer 合併至 `main`。Mac 實機在 `CASUSER` 驗證同一個 session 的暫存表寫入、精確讀回與清理。合併提交 `c62121e` 的 102 項離線測試全數通過，標記為 `viya-cron-writer-v0.1.0`。 [Writer 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-viya-job-writer) · [PR #18](https://github.com/dawning-data-app/ollama-windows-poc/pull/18)

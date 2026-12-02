@@ -100,7 +100,7 @@ PR #13 於 2026-12-02 14:56:06（UTC+8）合併至 `main` 並關閉，合併提�
 | Q1 作答契約 | 通過。13 項離線測試以合成資料驗證四種結果、月份邊界、表與列來源、查詢或資料錯誤，以及無效或尚未實作題號的零查表行為。狀態及原因使用 `str, Enum`，測試確認字串值與 JSON 輸出。 [測試程式](../poc/viya-cron/tests/test_answer_pipeline.py) |
 | 離線回歸 | 通過。功能分支最後提交 `368abb6` 的 79 項測試通過。合併提交 `bbe3231` 使用既有鎖定環境重跑，79 項全數通過。 |
 
-從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。Q1 的 MCP 接線已通過本機驗收。正式 Windows／CAS 業務表驗收、Viya Job 的 HTTPS 往返、排程與結果回寫仍待端對端驗證。 [Q1 MCP 驗收](#sas-viya-cron-q1-經唯讀-mcp-作答)
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線驗收。Q1 的 MCP 接線已通過本機驗收，Viya Job Writer 的暫存表往返已另行實機驗收。正式 Windows／CAS 業務表、Viya Job 的 HTTPS 往返、排程與業務結果回寫仍待端對端驗證。 [Q1 MCP 驗收](#sas-viya-cron-q1-經唯讀-mcp-作答) · [Writer 驗收](#sas-viya-cron-viya-job-writer)
 
 PR #14 於 2026-12-02 11:27:38（UTC+8）合併至 `main` 並關閉，合併提交為 `bbe3231`，驗收 tag 為 `viya-cron-q1-answer-v0.1.0`。 [PR #14](https://github.com/dawning-data-app/ollama-windows-poc/pull/14)
 
@@ -142,6 +142,20 @@ PR #16 於 2026-12-02 15:39:56（UTC+8）合併至 `main` 並關閉，合併提�
 從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。正式 Windows／CAS 欄位、日期及列 ID 對照待實機驗收。
 
 PR #17 於 2026-12-02 16:17:12（UTC+8）合併至 `main` 並關閉，合併提交為 `24d7af7`，驗收 tag 為 `viya-cron-q1-mcp-answer-v0.1.0`。 [PR #17](https://github.com/dawning-data-app/ollama-windows-poc/pull/17)
+
+## SAS Viya Cron Viya Job Writer
+
+Writer 將已核對的題號、答案及多筆 CAS 來源寫成 `question_id`、`answer_text`、`sources_json` 三欄的一列。寫入前以 `rstrip()` 去除答案尾端空白，保留開頭空白與內部換行，並在同一個 CAS session 讀回全表精確比對。 [Writer 操作說明](../poc/viya-cron/README.md#viya-job-writer)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| Mac 實機診斷 | `cb983d5` 在 `CASUSER` 的單行與多行繁中案例精確往返。含首尾空白的案例讀回時少最後一個空格，session 清理成功。鎖定版 SWAT 1.17.2 的 REST 讀取會對 CAS 的 `char` 和 `varchar` 呼叫 `rstrip()`。 |
+| Mac 實機重驗 | 2026-12-02 17:47:52（UTC+8）通過。以 CPython 3.12.12、SWAT 1.17.2 執行 `db6ef54`，在 `CASUSER` 重跑原本失敗的案例。讀回與去除尾端空白後的答案完全一致，保留開頭空白、兩個內部換行，以及來源 JSON 中的字串 `"005"` 和數值 `5`。同一個 session 清理成功。 |
+| 離線回歸 | 通過。功能提交 `db6ef54` 的 91 項與合併提交 `c62121e` 的 102 項鎖版離線測試全數通過。Writer 測試涵蓋字元保留、來源 JSON 精確比對、寫入和讀回的失敗路徑。 [測試程式](../poc/viya-cron/tests/test_viya_job_writer.py) |
+
+實機驗收使用合成來源及 session 暫存表。實際業務表是否提供穩定的文字 `row_id`，以及接上 HTTPS 與排程的業務回寫，仍待驗證。 [Q1 重跑範例](../poc/viya-cron/README.md#手動驗收-q1-暫存表)
+
+PR #18 於 2026-12-02 18:08:51（UTC+8）合併至 `main` 並關閉，合併提交為 `c62121e`，驗收 tag 為 `viya-cron-writer-v0.1.0`。 [PR #18](https://github.com/dawning-data-app/ollama-windows-poc/pull/18)
 
 ## Local Excel POC
 
