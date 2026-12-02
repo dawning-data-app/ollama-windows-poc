@@ -104,12 +104,18 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([tool.name for tool in tools], [_TOOL])
             self.assertEqual(tools[0].inputSchema["required"], ["keyword"])
             self.assertEqual(tools[0].inputSchema["properties"]["keyword"]["type"], "string")
+            output_schema = tools[0].outputSchema
+            self.assertIn("columns", output_schema["required"])
+            columns_schema = output_schema["properties"]["columns"]
+            self.assertEqual(columns_schema["type"], "array")
+            self.assertEqual(columns_schema["items"]["type"], "string")
 
             matches = await client.call_tool(_TOOL, {"keyword": "alpha"})
             self.assertFalse(matches.isError)
             self.assertEqual(matches.structuredContent, {
                 "caslib": "approved",
                 "table_name": "events",
+                "columns": ["id", "name", "start", "note"],
                 "matched_rows": [
                     {"id": 4, "name": "Alpha", "start": "2026-01-05T12:34:56.123456789", "note": None},
                     {"id": 1, "name": "ALPHA encore", "start": None, "note": "second match"},
@@ -119,7 +125,10 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             empty = await client.call_tool(_TOOL, {"keyword": "missing"})
             self.assertFalse(empty.isError)
             self.assertEqual(empty.structuredContent, {
-                "caslib": "approved", "table_name": "events", "matched_rows": [],
+                "caslib": "approved",
+                "table_name": "events",
+                "columns": ["id", "name", "start", "note"],
+                "matched_rows": [],
             })
 
         self.assertEqual(self.constructor.call_count, 2)

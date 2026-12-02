@@ -202,9 +202,11 @@ PYTHONPATH=src uv run --locked python -P -m viya_cron.cas_table_e2e \
 Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
 `http://127.0.0.1:8766/mcp`。服務使用官方 `mcp` 1.30.0 的內建 `FastMCP`，只提供
 `search_cas_table(keyword)`。啟動時指定一張已核准的 CAS 表及查詢欄位。比對沿用
-`CASTableProbe` 的不分大小寫字面搜尋，工具回傳 `caslib`、`table_name` 和
-`matched_rows`。命中列依原列序回傳，日期時間轉為 ISO 8601，缺值為 `null`。
-零筆命中時仍提供表來源，`matched_rows` 為空陣列。
+`CASTableProbe` 的不分大小寫字面搜尋。成功回應包含 `caslib`、`table_name`、
+`columns` 和 `matched_rows`。`columns` 是同次讀表取得的完整欄名陣列，欄名為
+唯一字串並依來源順序列出。每筆命中列的鍵集合與 `columns` 一致，列依原順序回傳，
+日期時間轉為 ISO 8601，缺值為 `null`。零筆命中時仍提供表來源和 `columns`，
+`matched_rows` 為空陣列。比對完整回應鍵集合的呼叫端須將 `columns` 納入契約。
 
 從 `poc/viya-cron/` 開啟 Windows PowerShell。將 `CAS_INPUT_ROOT` 和
 `CAS_CONFIG_FILE` 設成絕對路徑。沿用 [CAS 設定範例](config/.env.example)，CA 路徑
@@ -248,3 +250,17 @@ uv run --locked python -m viya_cron.windows_llm.mcp_server `
 | `Goal` | OpenCode 用一個關鍵字取得同次查詢的核准表來源與完整命中列。 |
 | `Non-Goal` | 多表探索、通用 CAS 查詢及業務答案生成。 |
 | `TestCase` | 以合成表及 CAS 替身驗證 loopback MCP 初始化、唯一工具、查詢與來源、零筆、JSON 轉換、參數拒絕、Bearer HTTP 401、獨立 session、錯誤遮蔽與清理。執行完整離線回歸。 |
+
+### MCP 欄位證據的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 為成功回應加入同次讀表的欄名，驗證命中及零筆回應契約。 |
+| `Out-Of-Scope` | 動態選表、CAS 寫入及部署。 |
+| `ReadOnly` | `TableProbe`、`Adapter`、`Searcher`、CAS 存取與 session 管理、設定、`pyproject.toml`、`uv.lock`。 |
+| `Written` | 無新增追蹤檔。本機審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | `src/viya_cron/windows_llm/mcp_server.py`、`tests/test_mcp_server.py` 及本頁的 MCP 專節。 |
+| `Goal` | 每次成功查詢都能取得同次讀表的欄名，涵蓋零筆。 |
+| `Non-Goal` | 業務答案判定及通用 CAS 查詢。 |
+| `TestCase` | 經 loopback MCP 驗證綱要、命中及零筆的欄名、每次單讀、Bearer 授權與 CAS session 清理。執行完整離線回歸。 |
