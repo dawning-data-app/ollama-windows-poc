@@ -21,6 +21,7 @@ from viya_cron.windows_llm.mcp_server import create_server
 
 
 _TOOL = "search_cas_table"
+_READ_TOOL = "read_cas_table"
 _TOKEN = "synthetic-test-token"
 _BACKEND_DETAIL = "private backend detail"
 
@@ -35,6 +36,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         self.constructor = Mock(side_effect=self._new_session)
         self.read_error = False
         self.cleanup_error = False
+        self.full_table = None
         config = Config.create({
             "VIYA_CAS_URL": "https://cas.example.invalid",
             "VIYA_CAS_AUTH": "password",
@@ -79,10 +81,19 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             if self.cleanup_error:
                 raise RuntimeError(_BACKEND_DETAIL)
             return SimpleNamespace(severity=0)
+        if self.full_table is not None and self.full_table.empty:
+            if action == "simple.numRows":
+                return _FetchResult(numrows=0)
+            if action == "table.columnInfo":
+                return _FetchResult(ColumnInfo=DataFrame({"Column": self.full_table.columns}))
+            if action == "table.fetch":
+                return _FetchResult()
         self.assertEqual(action, "table.fetch")
         self.assertEqual(options["table"], {"name": "events", "caslib": "approved"})
         if self.read_error:
             raise RuntimeError(_BACKEND_DETAIL)
+        if self.full_table is not None:
+            return _FetchResult(Fetch=self.full_table)
         return _FetchResult(Fetch=DataFrame([
             {"id": 4, "name": "Alpha", "start": Timestamp("2026-01-05T12:34:56.123456789"), "note": None},
             {"id": 2, "name": "Other", "start": None, "note": "alpha outside the searched column"},
@@ -98,11 +109,12 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     await session.initialize()
                     yield session
 
-    async def test_lists_one_tool_and_returns_typed_matches_and_empty_result(self) -> None:
+    async def test_lists_both_tools_and_preserves_keyword_response(self) -> None:
         async with self._client() as client:
             tools = (await client.list_tools()).tools
-            self.assertEqual([tool.name for tool in tools], [_TOOL])
+            self.assertEqual([tool.name for tool in tools], [_TOOL, _READ_TOOL])
             self.assertEqual(tools[0].inputSchema["required"], ["keyword"])
+            self.assertEqual(tools[1].inputSchema["properties"], {})
             self.assertEqual(tools[0].inputSchema["properties"]["keyword"]["type"], "string")
             output_schema = tools[0].outputSchema
             self.assertIn("columns", output_schema["required"])
@@ -139,6 +151,40 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             ])
             session.close.assert_called_once_with()
 
+    async def test_reads_every_row_and_only_observed_rental_columns(self) -> None:
+        self.full_table = DataFrame([
+            {"row_id": "july", "internal": "private", "event": "July event"},
+            {"row_id": "august", "internal": "private", "event": "August event"},
+        ])
+        async with self._client() as client:
+            result = await client.call_tool(_READ_TOOL)
+        self.assertFalse(result.isError)
+        self.assertEqual(result.structuredContent, {
+            "caslib": "approved",
+            "table_name": "events",
+            "columns": ["row_id", "event"],
+            "rows": [{"row_id": "july", "event": "July event"}, {"row_id": "august", "event": "August event"}],
+        })
+        self.constructor.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.sessions[0].retrieve.call_args_list], [
+            "table.fetch", "session.endsession",
+        ])
+        self.sessions[0].close.assert_called_once_with()
+
+    async def test_empty_full_table_keeps_its_observed_columns(self) -> None:
+        self.full_table = DataFrame(columns=["event", "source_month"])
+        async with self._client() as client:
+            result = await client.call_tool(_READ_TOOL)
+        self.assertFalse(result.isError)
+        self.assertEqual(result.structuredContent, {
+            "caslib": "approved", "table_name": "events", "columns": ["event", "source_month"], "rows": [],
+        })
+        self.constructor.assert_called_once()
+        self.assertEqual([call.args[0] for call in self.sessions[0].retrieve.call_args_list], [
+            "table.fetch", "simple.numRows", "table.columnInfo", "session.endsession",
+        ])
+        self.sessions[0].close.assert_called_once_with()
+
     async def test_rejects_invalid_arguments_before_opening_a_session(self) -> None:
         async with self._client() as client:
             for arguments in ({}, {"keyword": 123}, {"keyword": None}, {"keyword": " \t"}, {
@@ -146,19 +192,23 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             }):
                 with self.subTest(arguments=arguments):
                     self.assertTrue((await client.call_tool(_TOOL, arguments)).isError)
+            for arguments in ({"keyword": "alpha"}, {"table_name": "different"}, {"months": ["2026-07"]}):
+                with self.subTest(arguments=arguments):
+                    self.assertTrue((await client.call_tool(_READ_TOOL, arguments)).isError)
         self.constructor.assert_not_called()
 
     async def test_requires_bearer_authentication_before_opening_a_session(self) -> None:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
-            for headers in ({}, {"Authorization": "Bearer incorrect"}):
-                with self.subTest(headers=headers):
-                    response = await client.post(
-                        self.url,
-                        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                              "params": {"name": _TOOL, "arguments": {"keyword": "alpha"}}},
-                        headers={"Accept": "application/json, text/event-stream", **headers},
-                    )
-                    self.assertEqual(response.status_code, 401)
+            for name, arguments in ((_TOOL, {"keyword": "alpha"}), (_READ_TOOL, {})):
+                for headers in ({}, {"Authorization": "Bearer incorrect"}):
+                    with self.subTest(name=name, headers=headers):
+                        response = await client.post(
+                            self.url,
+                            json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                  "params": {"name": name, "arguments": arguments}},
+                            headers={"Accept": "application/json, text/event-stream", **headers},
+                        )
+                        self.assertEqual(response.status_code, 401)
         self.constructor.assert_not_called()
 
     async def test_sanitizes_a_connection_error(self) -> None:

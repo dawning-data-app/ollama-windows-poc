@@ -57,6 +57,7 @@ class AnswerPipelineTests(unittest.TestCase):
                 "multiple_matches",
                 "invalid_question_id",
                 "unsupported_question_id",
+                "insufficient_coverage",
             ],
         )
         self.assertEqual(

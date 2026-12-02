@@ -1,4 +1,4 @@
-"""Exercise the Q1 Python entry point through real loopback MCP transport."""
+"""Exercise the Python answer pipeline through real loopback MCP transport."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -23,11 +23,19 @@ from viya_cron.windows_llm.answer_pipeline import (
     AnswerResult,
     AnswerSource,
     AnswerStatus,
+    CoverageAnswer,
     RentalAnswer,
 )
 from viya_cron.windows_llm.mcp_server import create_server
 from viya_cron.windows_llm.mcp_table_probe import MCPTableProbe
 from viya_cron.windows_llm.questions.q1.handler import Q1Handler
+from viya_cron.windows_llm.questions.q2.handler import Q2Handler
+from viya_cron.windows_llm.questions.q3.handler import Q3Handler
+from viya_cron.windows_llm.questions.q4.handler import Q4Handler
+from viya_cron.windows_llm.questions.q5.handler import Q5Handler
+from viya_cron.windows_llm.questions.q6.handler import Q6Handler
+
+from test_question_handlers import rental
 
 
 _EVENT = "2026Energy演唱會"
@@ -163,6 +171,83 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                         AnswerSource("approved", "events", "event-001"),
                     ))
         self._assert_reads(2)
+
+    async def test_runs_all_questions_using_their_respective_tools(self) -> None:
+        badminton = "2026台北羽球公開賽"
+        concert_a = "2026許富凱 台北小巨蛋演唱會"
+        concert_b = "八三夭沒有翅膀的人世界巡迴演唱會"
+        rows = [
+            dict(_ROW, source_month="2026-01"),
+            rental("july-a", 7, 1, 5), rental("july-b", 7, 13, 16), rental("july-c", 7, 17, 20),
+            rental("july-open", 7, 25, 31, event=badminton, vendor="中華民國羽球協會"),
+            rental("august-open", 8, 1, 3, event=badminton, vendor="中華民國羽球協會"),
+            rental("august-a", 8, 7, 10, event=concert_a),
+            rental("august-b", 8, 9, 12, event=concert_b),
+        ]
+        extra_days = (
+            range(1, 5), range(1, 6), range(1, 6), range(1, 6), range(1, 6),
+            range(1, 6), (1, 2), (20, 21, 22), range(1, 7), range(1, 9),
+        )
+        for month, days in enumerate(extra_days, start=1):
+            rows.extend(rental(f"extra-{month}-{day}", month, day, day) for day in days)
+        for row, event_type in zip(rows, ["娛樂"] * 33 + ["集會"] * 11 + ["體育"] * 9 + ["藝文"] * 3, strict=True):
+            row["event_type"] = event_type
+        self.frame = DataFrame(rows)
+
+        async with self._serve(self._production_server) as url:
+            probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
+            args = {"caslib": "approved", "table_name": "events"}
+            pipeline = AnswerPipeline(
+                Q1Handler(probe, **args),
+                q2_handler=Q2Handler(probe, **args), q3_handler=Q3Handler(probe, **args),
+                q4_handler=Q4Handler(probe, **args), q5_handler=Q5Handler(probe, **args),
+                q6_handler=Q6Handler(probe, **args),
+            )
+            q1, q2, q3, q4, q5, q6 = [
+                await asyncio.to_thread(pipeline.run, f"Q{number}") for number in range(1, 7)
+            ]
+
+        self.assertEqual(q1.source.row_id, "event-001")
+        self.assertEqual(q2.answer.vendors, ("中華民國羽球協會",))
+        self.assertEqual([segment.days for segment in q2.answer.segments], [7, 3])
+        self.assertEqual(q2.answer.total_days, 10)
+        self.assertEqual(q3.answer.by_type, {"娛樂": 33, "集會": 11, "體育": 9, "藝文": 3})
+        self.assertEqual((q3.answer.total_rows, q3.answer.peak_months, q3.answer.peak_count), (56, ("2026-10",), 8))
+        self.assertEqual([(day.date, day.count) for day in q4.answer.dates], [("2026-08-09", 2), ("2026-08-10", 2)])
+        for day in q4.answer.dates:
+            self.assertEqual([record.event for record in day.records], [concert_a, concert_b])
+        self.assertEqual([(gap.start, gap.end) for gap in q5.answer.ranges], [
+            ("2026-07-06", "2026-07-12"), ("2026-07-21", "2026-07-24"),
+        ])
+        self.assertEqual((q5.answer.total_days, q5.answer.rental_availability), (11, "unknown"))
+        self.assertEqual(q6, AnswerResult(
+            "Q6", AnswerStatus.INDETERMINATE, CoverageAnswer("2026-01", "2026-10", None), _SOURCE,
+            AnswerReason.INSUFFICIENT_COVERAGE,
+        ))
+        calls = [request["params"] for request in self.requests if request["method"] == "tools/call"]
+        self.assertEqual(calls, [{"name": "search_cas_table", "arguments": {"keyword": _EVENT}}]
+                         + [{"name": "read_cas_table", "arguments": {}}] * 5)
+        self.assertEqual(len(self.sessions), 6)
+        for session in self.sessions:
+            self.assertEqual([call.args[0] for call in session.retrieve.call_args_list], [
+                "table.fetch", "session.endsession",
+            ])
+            session.close.assert_called_once_with()
+
+    async def test_full_read_distinguishes_missing_columns_from_query_failure(self) -> None:
+        async with self._serve(self._production_server) as url:
+            probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
+            handler = Q6Handler(probe, caslib="approved", table_name="events")
+            self.assertEqual(await asyncio.to_thread(handler.handle), AnswerResult(
+                "Q6", AnswerStatus.INDETERMINATE, source=_SOURCE, reason=AnswerReason.INVALID_SOURCE_DATA,
+            ))
+            self.read_error = True
+            self.assertEqual(await asyncio.to_thread(handler.handle), AnswerResult(
+                "Q6", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED,
+            ))
+        self.assertEqual(len(self.sessions), 2)
+        for session in self.sessions:
+            session.close.assert_called_once_with()
 
     async def test_no_match_with_complete_columns_and_invalid_when_empty_columns_lack_vendor(self) -> None:
         async with self._serve(self._production_server) as url:

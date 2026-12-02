@@ -9,11 +9,17 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from pandas import DataFrame
 
-from viya_cron.windows_llm.table_probe import CASTableProbeResult, TableProbe
+from viya_cron.windows_llm.table_probe import (
+    CASTableProbeResult,
+    CASTableReadResult,
+    RENTAL_COLUMNS,
+    TableProbe,
+    TableReadProbe,
+)
 
 
-class MCPTableProbe(TableProbe):
-    """Use the synchronous TableProbe interface with a loopback MCP endpoint."""
+class MCPTableProbe(TableProbe, TableReadProbe):
+    """Use synchronous table interfaces with a loopback MCP endpoint."""
 
     def __init__(
         self,
@@ -46,35 +52,48 @@ class MCPTableProbe(TableProbe):
         self, *, caslib: str, table_name: str, keyword: str
     ) -> CASTableProbeResult:
         """Return the matching rows and observed schema for the approved table."""
+        response, rows = self._query(caslib, table_name, "search_cas_table", {"keyword": keyword}, "matched_rows")
+        columns = response.get("columns", list(rows[0]) if rows else [])
+        return CASTableProbeResult(caslib, table_name, self._frame(rows, columns))
+
+    def read_table(self, *, caslib: str, table_name: str) -> CASTableReadResult:
+        response, rows = self._query(caslib, table_name, "read_cas_table", {}, "rows")
+        frame = self._frame(rows, response.get("columns"))
+        if not set(frame.columns).issubset(RENTAL_COLUMNS):
+            raise ValueError("MCP full-table response contains unapproved columns.")
+        return CASTableReadResult(caslib, table_name, frame)
+
+    def _query(
+        self,
+        caslib: str,
+        table_name: str,
+        tool: str,
+        arguments: dict[str, object],
+        rows_key: str,
+    ) -> tuple[dict[str, object], list[dict[str, object]]]:
         if (caslib, table_name) != (self._caslib, self._table_name):
             raise ValueError("MCP lookup must use the approved CAS table.")
-        response = asyncio.run(self._search(keyword))
+        response = asyncio.run(self._call(tool, arguments))
         if not isinstance(response, dict) or (
             response.get("caslib"), response.get("table_name")
         ) != (caslib, table_name):
             raise ValueError("MCP response must identify the approved CAS table.")
 
-        rows = response.get("matched_rows")
+        rows = response.get(rows_key)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ValueError("MCP matched_rows must be a list of records.")
-        if "columns" in response:
-            columns = response["columns"]
-        elif rows:
-            columns = list(rows[0])
-        else:
-            columns = []
+            raise ValueError(f"MCP {rows_key} must be a list of records.")
+        return response, rows
+
+    @staticmethod
+    def _frame(rows: list[dict[str, object]], columns: object) -> DataFrame:
         if not isinstance(columns, list) or not all(isinstance(column, str) for column in columns):
             raise ValueError("MCP columns must be a list of strings.")
         column_names = set(columns)
         if len(column_names) != len(columns) or any(row.keys() != column_names for row in rows):
             raise ValueError("MCP columns and matched row keys must agree.")
-        return CASTableProbeResult(
-            caslib=caslib,
-            table_name=table_name,
-            matched_rows=DataFrame(rows, columns=columns, dtype=object),
-        )
+        return DataFrame(rows, columns=columns, dtype=object)
 
-    async def _search(self, keyword: str) -> dict[str, object] | None:
+    async def _call(self, tool: str, arguments: dict[str, object]) -> dict[str, object] | None:
         headers = {"Authorization": f"Bearer {self._token}"}
         async with httpx.AsyncClient(
             headers=headers, timeout=self._timeout, trust_env=False
@@ -85,7 +104,7 @@ class MCPTableProbe(TableProbe):
                 async with ClientSession(reader, writer) as session:
                     async with asyncio.timeout(self._timeout):
                         await session.initialize()
-                        result = await session.call_tool("search_cas_table", {"keyword": keyword})
+                        result = await session.call_tool(tool, arguments)
         if result.isError:
             raise RuntimeError("MCP table lookup failed.")
         return result.structuredContent
