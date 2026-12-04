@@ -26,7 +26,7 @@ from viya_cron.windows_llm.answer_pipeline import (
     CoverageAnswer,
     RentalAnswer,
 )
-from viya_cron.windows_llm.mcp_server import create_server
+from viya_cron.windows_llm.presentation.mcp_server import create_server
 from viya_cron.windows_llm.mcp_table_probe import MCPTableProbe
 from viya_cron.windows_llm.questions.q1.handler import Q1Handler
 from viya_cron.windows_llm.questions.q2.handler import Q2Handler
