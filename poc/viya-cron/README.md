@@ -278,9 +278,9 @@ def generate_answer(pipeline: AnswerPipeline, question_id: str) -> tuple[AnswerR
         return result, agent.generate(result, AgentContext(question.text))
 ```
 
-每次生成使用新 session。生成逾時時，Agent 嘗試中止本次 session，再刪除它。取得 session ID 的
-其他路徑也會嘗試刪除。中止與刪除的請求逾時各為 5 秒。生成失敗以 `AgentGenerationError`
-回報，若同時發生清理失敗，保留原始錯誤。只有清理失敗時，回報清理錯誤。
+每次 `OpenCodeClient.answer_once()` 使用新 session。作答逾時時，Client 先嘗試中止，再刪除本次
+session。只有取得有效 session ID 才執行清理，中止與刪除的請求逾時各為 5 秒。回答要等刪除確認後才
+會回傳。Agent 組裝作答資料並將 Client 錯誤轉譯為 `AgentGenerationError`，保留原始原因與清理註記。
 
 ### OpenCode Agent 的 `python-implementation` 工作契約
 
@@ -308,14 +308,14 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
-| `In-Scope` | 將 OpenCode Agent 搬入同名套件，由呼叫端直接注入 `OpenCodeClient`。Client 統一處理 HTTP、JSON 和逾時，Agent 管理作答與 session 清理。 |
+| `In-Scope` | 將 OpenCode Agent 搬入同名套件，由呼叫端直接注入 `OpenCodeClient`。Client 透過 `answer_once()` 管理單次作答的 session、HTTP 和 JSON。Agent 組裝作答資料並轉譯公開錯誤。 |
 | `Out-Of-Scope` | `MatchRows` 輸入預算、Viya HTTPS、排程、CAS、MCP、Writer、部署及 OpenCode 升級。 |
 | `ReadOnly` | 既有 `Agent` Protocol、`AgentContext`、`SystemPrompt`、`AnswerPipeline`、Q1–Q6 handler 與題庫、OpenCode 設定、`pyproject.toml`、`uv.lock`。 |
 | `Written` | `src/viya_cron/windows_llm/opencode_agent/__init__.py`、`src/viya_cron/windows_llm/opencode_agent/agent.py`、`src/viya_cron/windows_llm/opencode_agent/client.py`。 |
 | `Deleted` | `src/viya_cron/windows_llm/opencode_agent.py`。 |
 | `Modify` | 本頁及 `tests/test_opencode_agent.py`。 |
 | `Goal` | 透過既有公開介面取得已確認清理 session 的繁中回答，或收到既有的生成或清理錯誤。 |
-| `Non-Goal` | 通用 OpenCode SDK、新公開 client 介面、其他模型後端、提示詞改版與資料遷移。 |
+| `Non-Goal` | 共用 session 的多次訊息、通用 OpenCode SDK、其他模型後端、提示詞改版與資料遷移。 |
 | `TestCase` | 以全新 Python 程序驗證舊匯入，用 client 替身驗證直接注入，透過 HTTPX MockTransport 核對 Q1–Q6、回應驗證、清理順序及生成與刪除同時失敗的錯誤優先順序。執行 Viya Cron 完整離線回歸。 |
 
 呼叫端仍從 `viya_cron.windows_llm.opencode_agent` 匯入 `OpenCodeAgent` 與

@@ -5,7 +5,7 @@ from dataclasses import asdict
 from viya_cron.windows_llm.agent import Agent, AgentContext, SystemPrompt
 from viya_cron.windows_llm.answer_pipeline import AnswerResult
 
-from .client import OpenCodeClient, _OpenCodeClientError, _OpenCodeRequestTimeout
+from .client import OpenCodeClient, _OpenCodeClientError
 
 _AGENT_NAME = "viya-cron-answer"
 _SYSTEM_PROMPT = SystemPrompt(
@@ -26,43 +26,29 @@ class OpenCodeAgent(Agent):
         self._client = client
 
     def generate(self, result: AnswerResult, context: AgentContext) -> str:
-        session_id = None
-        failure = None
+        facts = {
+            "question_text": context.question_text,
+            "question_id": result.question_id,
+            "status": result.status.value,
+            "answer": (
+                asdict(result.answer, dict_factory=_without_row_ids)
+                if result.answer is not None
+                else None
+            ),
+            "reason": result.reason.value if result.reason is not None else None,
+        }
         try:
-            session_id = self._client.create_session(title="Viya Cron answer")
-            facts = {
-                "question_text": context.question_text,
-                "question_id": result.question_id,
-                "status": result.status.value,
-                "answer": (
-                    asdict(result.answer, dict_factory=_without_row_ids)
-                    if result.answer is not None
-                    else None
-                ),
-                "reason": result.reason.value if result.reason is not None else None,
-            }
-            return self._client.send_message(
-                session_id,
+            return self._client.answer_once(
+                title="Viya Cron answer",
                 agent=_AGENT_NAME,
                 system=_SYSTEM_PROMPT.text,
                 facts=facts,
             )
         except _OpenCodeClientError as exc:
             failure = AgentGenerationError(str(exc))
-            if session_id is not None and isinstance(exc, _OpenCodeRequestTimeout):
-                try:
-                    self._client.abort_session(session_id)
-                except _OpenCodeClientError as abort_error:
-                    failure.add_note(str(abort_error))
+            for note in getattr(exc, "__notes__", ()):
+                failure.add_note(note)
             raise failure from exc.__cause__
-        finally:
-            if session_id is not None:
-                try:
-                    self._client.delete_session(session_id)
-                except _OpenCodeClientError as cleanup_error:
-                    if failure is None:
-                        raise AgentGenerationError(str(cleanup_error)) from cleanup_error.__cause__
-                    failure.add_note(str(cleanup_error))
 
 
 def _without_row_ids(fields: list[tuple[str, object]]) -> dict[str, object]:

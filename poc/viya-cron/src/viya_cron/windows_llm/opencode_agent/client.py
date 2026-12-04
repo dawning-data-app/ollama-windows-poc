@@ -1,4 +1,4 @@
-"""Call the pinned OpenCode Server API and validate its responses."""
+"""Run one answer through the pinned OpenCode Server API."""
 
 import json
 import re
@@ -25,14 +25,40 @@ class OpenCodeClient:
         self._client = client
         self._model = {"providerID": provider_id, "modelID": model_id}
 
-    def create_session(self, *, title: str) -> str:
+    def answer_once(
+        self, *, title: str, agent: str, system: str, facts: dict[str, object]
+    ) -> str:
+        """Return a validated answer after OpenCode confirms session deletion."""
+        session_id = None
+        failure = None
+        try:
+            session_id = self._create_session(title=title)
+            return self._send_message(session_id, agent=agent, system=system, facts=facts)
+        except _OpenCodeClientError as exc:
+            failure = exc
+            if session_id is not None and isinstance(exc, _OpenCodeRequestTimeout):
+                try:
+                    self._end_session("POST", f"/session/{session_id}/abort", "abort")
+                except _OpenCodeClientError as abort_error:
+                    failure.add_note(str(abort_error))
+            raise
+        finally:
+            if session_id is not None:
+                try:
+                    self._end_session("DELETE", f"/session/{session_id}", "delete")
+                except _OpenCodeClientError as cleanup_error:
+                    if failure is None:
+                        raise
+                    failure.add_note(str(cleanup_error))
+
+    def _create_session(self, *, title: str) -> str:
         session = self._request_json("POST", "/session", json={"title": title})
         session_id = session.get("id") if isinstance(session, dict) else None
         if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
             raise _OpenCodeClientError("OpenCode returned an invalid session ID.")
         return session_id
 
-    def send_message(
+    def _send_message(
         self, session_id: str, *, agent: str, system: str, facts: dict[str, object]
     ) -> str:
         try:
@@ -51,12 +77,6 @@ class OpenCodeClient:
             },
         )
         return self._answer_text(reply, session_id, agent)
-
-    def abort_session(self, session_id: str) -> None:
-        self._end_session("POST", f"/session/{session_id}/abort", "abort")
-
-    def delete_session(self, session_id: str) -> None:
-        self._end_session("DELETE", f"/session/{session_id}", "delete")
 
     def _request_json(self, method: str, path: str, **kwargs) -> object:
         try:

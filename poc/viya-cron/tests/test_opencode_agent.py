@@ -93,19 +93,22 @@ assert OpenCodeAgent is agent.OpenCodeAgent
             check=True,
         )
 
-    def test_agent_uses_injected_client_without_an_http_transport(self):
+    def test_agent_passes_facts_to_injected_client_in_one_call(self):
         client = Mock(spec=OpenCodeClient)
-        client.create_session.return_value = "ses_example"
-        client.send_message.return_value = "這幾天沒有資料。"
+        client.answer_once.return_value = "這幾天沒有資料。"
 
         agent = OpenCodeAgent(client=client)
 
         self.assertEqual(agent.generate(_RESULT, _QUESTION), "這幾天沒有資料。")
-        self.assertEqual(
-            [operation for operation, _, _ in client.mock_calls],
-            ["create_session", "send_message", "delete_session"],
-        )
-        client.delete_session.assert_called_once_with("ses_example")
+        client.answer_once.assert_called_once()
+        facts = client.answer_once.call_args.kwargs["facts"]
+        self.assertEqual(facts, {
+            "question_text": _QUESTION.question_text,
+            "question_id": _RESULT.question_id,
+            "status": _RESULT.status.value,
+            "answer": None,
+            "reason": None,
+        })
 
     def test_sends_six_answer_types_and_preserves_all_result_statuses(self):
         answer_cases = (
@@ -191,6 +194,16 @@ assert OpenCodeAgent is agent.OpenCodeAgent
                 self.assert_calls(requests, [("POST", "/session")])
                 self.assertFalse(client.is_closed)
 
+    def test_creation_timeout_keeps_cause_without_cleaning_an_unknown_session(self):
+        def time_out(request):
+            raise httpx.ReadTimeout("session creation still running", request=request)
+
+        agent, _, requests = self.make_agent(create=time_out)
+        with self.assertRaisesRegex(AgentGenerationError, "timed out") as raised:
+            agent.generate(_RESULT, _QUESTION)
+        self.assertIsInstance(raised.exception.__cause__, httpx.ReadTimeout)
+        self.assert_calls(requests, [("POST", "/session")])
+
     def test_invalid_answer_is_not_returned_and_session_is_deleted(self):
         responses = [
             httpx.Response(500),
@@ -233,7 +246,10 @@ assert OpenCodeAgent is agent.OpenCodeAgent
                 self.assert_calls(requests, _SUCCESS[:-1] + [("POST", f"{_SESSION}/abort"), _SUCCESS[-1]])
                 self.assertEqual([r.extensions["timeout"]["read"] for r in requests], [120, 120, 5, 5])
                 if not cleanup_ok:
-                    self.assertEqual(len(raised.exception.__notes__), 2)
+                    self.assertEqual(raised.exception.__notes__, [
+                        "OpenCode did not confirm abort of the session.",
+                        "OpenCode did not confirm delete of the session.",
+                    ])
                 self.assertFalse(client.is_closed)
                 self.assertTrue(client.get("/check").json() is cleanup_ok)
 
