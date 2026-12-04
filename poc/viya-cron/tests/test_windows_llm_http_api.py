@@ -20,13 +20,13 @@ from viya_cron.windows_llm.agent import Agent, AgentContext
 from viya_cron.windows_llm.answer_pipeline import AnswerResult, AnswerStatus
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
-from viya_cron.windows_llm.presentation import http_api
 from viya_cron.windows_llm.presentation.http_api import (
     QuestionConclusion,
     QuestionProcessor,
     create_app,
     get_question_processor,
 )
+from viya_cron.windows_llm.presentation.http_api import app as http_api_app
 from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
 from viya_cron.windows_llm.presentation.http_api.dependencies import (
     MCPConfig,
@@ -266,7 +266,7 @@ class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
         pool = httpx.AsyncClient(base_url=config.base_url, transport=httpx.MockTransport(respond))
         pool.aclose = AsyncMock(wraps=pool.aclose)
         factory = Mock(return_value=pool)
-        with patch.object(http_api, "httpx", Mock(AsyncClient=factory)):
+        with patch.object(http_api_app, "httpx", Mock(AsyncClient=factory)):
             async with app.router.lifespan_context(app), httpx.AsyncClient(
                 base_url="http://test", transport=httpx.ASGITransport(app=app)
             ) as caller:
@@ -315,7 +315,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             return client
 
         factory = Mock(side_effect=track_client)
-        with patch.object(http_api, "httpx", Mock(AsyncClient=factory)):
+        with patch.object(http_api_app, "httpx", Mock(AsyncClient=factory)):
             with TestClient(app) as first, TestClient(second_app) as second:
                 self.assertEqual(first.get("/test/pool").json(), {
                     "session_url": f"{config.base_url}/session", "timeout": config.timeout,
