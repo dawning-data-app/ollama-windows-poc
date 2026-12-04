@@ -72,3 +72,5 @@ PR #30 已將 OpenCode 作答與 session 清理遷移至 async 並合併至 `mai
 PR #31 已將 Windows LLM HTTP API 的答案路由、Bearer 驗證與 app 組裝拆成獨立模組，並合併至 `main`。既有 `POST /v1/answers` 契約、processor 覆寫入口與資源生命週期維持相容。合併提交 `b1b56b2` 的鎖檔檢查、23 項 HTTP 定向測試及 171 項完整離線回歸均通過，標記為 `viya-cron-windows-llm-http-api-v0.3.1`。 [HTTP API 責任拆分驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-http-api-責任拆分) · [PR #31](https://github.com/dawning-data-app/ollama-windows-poc/pull/31)
 
 PR #32 已將 OpenCode ContextBuilder 合併至 `main`。容量足夠時以計數用的原字串產出 text part，容量不足時從 `ArtifactRef` 產出 `file://` file part。合併提交 `a40d5f3` 的鎖檔檢查及 174 項離線回歸均通過，標記為 `viya-cron-context-builder-v0.1.0`。 [ContextBuilder 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-contextbuilder) · [PR #32](https://github.com/dawning-data-app/ollama-windows-poc/pull/32)
+
+PR #33 已將 CAS 命中列的單次 JSON 編碼與暫存交付合併至 `main`。呼叫端以相同原文計數並判定容量，Strategy 依判定交付原字串或位元組一致的 UTF-8 `.json` 暫存引用。合併提交 `d18c37e` 的鎖檔檢查、14 項定向測試及 188 項完整離線回歸均通過，標記為 `viya-cron-match-rows-json-v0.1.0`。 [JSON 交付驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-cas-命中列-json-交付) · [PR #33](https://github.com/dawning-data-app/ollama-windows-poc/pull/33)

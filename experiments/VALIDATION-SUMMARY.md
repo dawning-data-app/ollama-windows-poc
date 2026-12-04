@@ -362,6 +362,21 @@ PR #31 於 2026-12-04 17:38:39（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #32 於 2026-12-04 17:47:37（UTC+8）合併至 `main` 並關閉，合併提交為 `a40d5f3`，驗收 tag 為 `viya-cron-context-builder-v0.1.0`。 [PR #32](https://github.com/dawning-data-app/ollama-windows-poc/pull/32) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-context-builder-v0.1.0)
 
+## SAS Viya Cron CAS 命中列 JSON 交付
+
+呼叫端以 `MatchRowsJsonEncoder.encode(rows)` 產生單行 JSON，用同一份字串計數，再由 `TokenCapacityPolicy` 判定容量。`JsonMatchRowsStrategy` 接收原文、原始列數與判定。容量足夠時交回同一個 `str`，超限時由顯式繼承 `ArtifactStore[JsonArtifactBatch]` 的 `JsonArtifactStore` 寫入相同的 UTF-8 位元組，關檔後交回 `ArtifactRef`。既有 JSONL 路徑仍接收 `MatchRows`。 [工作契約與範例](../poc/viya-cron/README.md#cas-命中列-json-交付的-python-implementation-工作契約)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 編碼、原文與容量分流 | 通過。涵蓋欄名驗證、空批次與零欄位列、列順序、繁中和欄位內換行還原。測試核對呼叫端每批只編碼及計數一次，並在低於、等於及超出預算時，比對同一個字串物件或相同的 UTF-8 位元組。 [定向測試](../poc/viya-cron/tests/test_json_match_rows_strategy.py) |
+| 暫存檔生命週期與 JSONL 相容性 | 通過。核對顯式 Store 契約、絕對路徑及原始列數、關檔後交付、同一使用範圍內的延遲讀取、重疊批次隔離，以及正常和例外退出時的清理。既有逐列 JSONL 契約通過離線回歸。 [JSON Store](../poc/viya-cron/src/viya_cron/windows_llm/artifact_store/json.py) · [JSONL Store 測試](../poc/viya-cron/tests/test_artifact_store.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `8a1cbd1` 通過 14 項定向測試及 185 項完整離線測試。合併提交 `d18c37e` 通過 `uv lock --offline --check`、14 項定向測試及 188 項完整離線測試。 |
+| Codex Code Review | 已審查 PR 最終提交 `8a1cbd1`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/33#issuecomment-7408403813) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12` 與合成資料。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。驗收止於 `str | ArtifactRef` 的交付，正式 CAS、Windows 實機及 Agent／Client 接線留待後續驗收。
+
+PR #33 於 2026-12-04 18:17:00（UTC+8）合併至 `main` 並關閉，合併提交為 `d18c37e`，驗收 tag 為 `viya-cron-match-rows-json-v0.1.0`。 [PR #33](https://github.com/dawning-data-app/ollama-windows-poc/pull/33) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-match-rows-json-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
