@@ -357,6 +357,53 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
+## Windows LLM 的獨立 Tokenizer
+
+OpenCode 每題建立新 session，一問一答。Tokenizer 可獨立計算一段原文的 token 數。整筆請求的
+context 預算留待後續接線。
+
+呼叫端先備妥 Qwen3.5-9B 官方的 `tokenizer.json`，修訂為
+`21eca8a083a2121a92fba681f4a7c72cf20ff1a7`，檔案 SHA-256 為
+`5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42`。
+確認檔案雜湊後，從 `poc/viya-cron/` 使用 `PYTHONPATH=src uv run --offline --locked python` 執行範例。
+[下載官方 tokenizer.json](https://huggingface.co/Qwen/Qwen3.5-9B/resolve/21eca8a083a2121a92fba681f4a7c72cf20ff1a7/tokenizer.json)
+
+```python
+from pathlib import Path
+
+from viya_cron.windows_llm.tokenizer.protocols import Tokenizer
+from viya_cron.windows_llm.tokenizer.qwen import QwenTokenizer
+
+tokenizer: Tokenizer = QwenTokenizer(Path("path/to/tokenizer.json"))
+token_count: int = tokenizer.count_tokens("請查詢 2026 年 1 月的活動。")
+```
+
+初始化時載入本機檔一次，載入失敗時將例外傳回呼叫端。每次計數都保留原文的空白與換行，
+並關閉自動插入特殊 token。空字串回傳 `0`。
+
+### Tokenizer 的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 獨立 Tokenizer、Qwen 官方檔準備說明、依賴鎖定、離線驗收及本機審查圖件。 |
+| `Out-Of-Scope` | 整筆 OpenCode 請求的 context 預算與接線、HTTP／MCP／CAS 接線、Windows Ollama 實機比對、部署與發布。 |
+| `ReadOnly` | `token_capacity/`、OpenCode Agent 與設定、作答管線、既有測試及主 worktree 的未追蹤檔。 |
+| `Written` | `src/viya_cron/windows_llm/tokenizer/protocols.py`、同目錄的 `qwen.py`、`tests/test_tokenizer.py`。審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁、`pyproject.toml`、`uv.lock`。 |
+| `Goal` | 呼叫端提供本機 Qwen 官方檔，呼叫 `count_tokens(text: str) -> int` 取得單段原文的 token 數。 |
+| `Non-Goal` | 自動選擇或切換模型、載入失敗時改用估算。 |
+| `TestCase` | 小型 fixture 驗證空字串、已知計數、空白、重複呼叫、自動特殊 token 關閉、缺檔與無效檔。雜湊核對後，以官方檔離線比對空字串、繁中、英文、混合文字及空白換行。 |
+
+```sh
+uv lock --check
+uv sync --locked
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
+
+日常回歸使用小型 fixture。官方檔驗收另將同一批文字直接交給 `tokenizers` 的 encoder，
+以停用自動特殊 token 時的 token IDs 長度作為預期值，逐筆核對元件輸出。
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。
