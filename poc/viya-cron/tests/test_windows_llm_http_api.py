@@ -21,6 +21,8 @@ from viya_cron.windows_llm.answer_pipeline import AnswerResult, AnswerStatus
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 from viya_cron.windows_llm.presentation.http_api import (
+    MCPClientConfig,
+    OpenCodeClientConfig,
     QuestionConclusion,
     QuestionProcessor,
     create_app,
@@ -29,14 +31,12 @@ from viya_cron.windows_llm.presentation.http_api import (
 from viya_cron.windows_llm.presentation.http_api import app as http_api_app
 from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
 from viya_cron.windows_llm.presentation.http_api.dependencies import (
-    MCPConfig,
-    OpenCodeConfig,
     get_http_client,
-    get_mcp_config,
+    get_mcp_client_config,
     get_mcp_session,
     get_opencode_agent,
     get_opencode_client,
-    get_opencode_config,
+    get_opencode_client_config,
 )
 from viya_cron.windows_llm.presentation.http_api.dependencies import providers
 
@@ -48,36 +48,40 @@ _HEADERS = {"Authorization": f"Bearer {_TOKEN}"}
 _REQUEST = {"question_id": "Q1"}
 _CONCLUSION = "這是一則用於驗證往返的繁體中文結論。"
 _RESPONSE = {"question_id": "Q1", "conclusion": _CONCLUSION}
-_OPENCODE_CONFIG = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
-_MCP_CONFIG = MCPConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token")
+_OPENCODE_CLIENT_CONFIG = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
+_MCP_CLIENT_CONFIG = MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token")
 
 
 def _make_app(
     *,
-    opencode_config: OpenCodeConfig = _OPENCODE_CONFIG,
-    mcp_config: MCPConfig = _MCP_CONFIG,
+    opencode_client_config: OpenCodeClientConfig = _OPENCODE_CLIENT_CONFIG,
+    mcp_client_config: MCPClientConfig = _MCP_CLIENT_CONFIG,
 ):
-    return create_app(api_token=_TOKEN, opencode_config=opencode_config, mcp_config=mcp_config)
+    return create_app(
+        api_token=_TOKEN,
+        opencode_client_config=opencode_client_config,
+        mcp_client_config=mcp_client_config,
+    )
 
 
 class WindowsLLMAppConstructionTests(unittest.TestCase):
     def test_factory_requires_all_arguments(self) -> None:
         arguments = {
             "api_token": _TOKEN,
-            "opencode_config": _OPENCODE_CONFIG,
-            "mcp_config": _MCP_CONFIG,
+            "opencode_client_config": _OPENCODE_CLIENT_CONFIG,
+            "mcp_client_config": _MCP_CLIENT_CONFIG,
         }
         for name in arguments:
             with self.subTest(name=name), self.assertRaisesRegex(TypeError, name):
                 create_app(**{key: value for key, value in arguments.items() if key != name})
 
     def test_factory_rejects_invalid_config_types(self) -> None:
-        for name in ("opencode_config", "mcp_config"):
+        for name in ("opencode_client_config", "mcp_client_config"):
             for value in (None, object()):
                 arguments = {
                     "api_token": _TOKEN,
-                    "opencode_config": _OPENCODE_CONFIG,
-                    "mcp_config": _MCP_CONFIG,
+                    "opencode_client_config": _OPENCODE_CLIENT_CONFIG,
+                    "mcp_client_config": _MCP_CLIENT_CONFIG,
                 }
                 arguments[name] = value
                 with self.subTest(name=name, value=value), self.assertRaisesRegex(TypeError, name):
@@ -86,10 +90,17 @@ class WindowsLLMAppConstructionTests(unittest.TestCase):
     def test_factory_rejects_invalid_tokens(self) -> None:
         for token in (None, 42, "", "  "):
             with self.subTest(token=token), self.assertRaisesRegex(ValueError, "api_token"):
-                create_app(api_token=token, opencode_config=_OPENCODE_CONFIG, mcp_config=_MCP_CONFIG)
+                create_app(
+                    api_token=token,
+                    opencode_client_config=_OPENCODE_CLIENT_CONFIG,
+                    mcp_client_config=_MCP_CLIENT_CONFIG,
+                )
 
     def test_bootstrap_reads_the_token_on_each_call(self) -> None:
-        settings = {"opencode_config": _OPENCODE_CONFIG, "mcp_config": _MCP_CONFIG}
+        settings = {
+            "opencode_client_config": _OPENCODE_CLIENT_CONFIG,
+            "mcp_client_config": _MCP_CLIENT_CONFIG,
+        }
         other_token = "second-synthetic-http-token"
         with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
             first_app = bootstrap_app(**settings)
@@ -99,7 +110,7 @@ class WindowsLLMAppConstructionTests(unittest.TestCase):
         for app, expected in ((first_app, _TOKEN), (second_app, other_token)):
             with self.subTest(expected=expected), TestClient(app) as client:
                 accepted = client.post(_PATH, headers={"Authorization": f"Bearer {expected}"}, json={})
-                denied = client.post(_PATH, headers={"Authorization": f"Bearer {_MCP_CONFIG.token}"}, json={})
+                denied = client.post(_PATH, headers={"Authorization": f"Bearer {_MCP_CLIENT_CONFIG.token}"}, json={})
                 self.assertEqual(accepted.status_code, 422)
                 self.assertEqual(denied.status_code, 401)
 
@@ -107,12 +118,15 @@ class WindowsLLMAppConstructionTests(unittest.TestCase):
         for environment in ({}, {_TOKEN_ENV: "  "}):
             with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
                 with self.assertRaisesRegex(ValueError, "api_token"):
-                    bootstrap_app(opencode_config=_OPENCODE_CONFIG, mcp_config=_MCP_CONFIG)
+                    bootstrap_app(
+                        opencode_client_config=_OPENCODE_CLIENT_CONFIG,
+                        mcp_client_config=_MCP_CLIENT_CONFIG,
+                    )
 
     def test_factory_uses_the_explicit_token_with_a_different_environment_token(self) -> None:
-        with patch.dict(os.environ, {_TOKEN_ENV: _MCP_CONFIG.token}), TestClient(_make_app()) as client:
+        with patch.dict(os.environ, {_TOKEN_ENV: _MCP_CLIENT_CONFIG.token}), TestClient(_make_app()) as client:
             accepted = client.post(_PATH, headers=_HEADERS, json={})
-            denied = client.post(_PATH, headers={"Authorization": f"Bearer {_MCP_CONFIG.token}"}, json={})
+            denied = client.post(_PATH, headers={"Authorization": f"Bearer {_MCP_CLIENT_CONFIG.token}"}, json={})
             self.assertEqual(accepted.status_code, 422)
             self.assertEqual(denied.status_code, 401)
 
@@ -197,7 +211,10 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_uvicorn_loopback(self) -> None:
         with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
-            app = bootstrap_app(opencode_config=_OPENCODE_CONFIG, mcp_config=_MCP_CONFIG)
+            app = bootstrap_app(
+                opencode_client_config=_OPENCODE_CLIENT_CONFIG,
+                mcp_client_config=_MCP_CLIENT_CONFIG,
+            )
         processor = Mock(spec=QuestionProcessor)
         processor.run.return_value = QuestionConclusion("Q1", _CONCLUSION)
         app.dependency_overrides[get_question_processor] = lambda: processor
@@ -231,8 +248,8 @@ class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task, 5)
 
     async def test_overlapping_agent_requests_keep_their_opencode_sessions_separate(self) -> None:
-        config = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
-        app = _make_app(opencode_config=config)
+        config = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
+        app = _make_app(opencode_client_config=config)
         sessions = iter(("first", "second"))
         generating = {session: asyncio.Event() for session in ("first", "second")}
         finish_second = asyncio.Event()
@@ -296,9 +313,9 @@ class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
 
 class WindowsLLMHTTPDependencyTests(unittest.TestCase):
     def test_http_pool_is_shared_by_requests_and_closed_once_per_lifespan(self) -> None:
-        config = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test", timeout=27)
-        app = _make_app(opencode_config=config)
-        second_app = _make_app(opencode_config=config)
+        config = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test", timeout=27)
+        app = _make_app(opencode_client_config=config)
+        second_app = _make_app(opencode_client_config=config)
         received = []
 
         def consume(client: Annotated[httpx.AsyncClient, Depends(get_http_client)]) -> dict:
@@ -342,10 +359,10 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         ] * 3)
 
     def test_opencode_agent_composes_with_the_pool_and_overridden_model(self) -> None:
-        config = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/startup")
-        replacement = OpenCodeConfig(base_url="http://127.0.0.1:24096", model="ollama/override")
-        app = _make_app(opencode_config=config)
-        app.dependency_overrides[get_opencode_config] = lambda: replacement
+        config = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/startup")
+        replacement = OpenCodeClientConfig(base_url="http://127.0.0.1:24096", model="ollama/override")
+        app = _make_app(opencode_client_config=config)
+        app.dependency_overrides[get_opencode_client_config] = lambda: replacement
         resolved_agents = []
         resolved_clients = []
 
@@ -407,11 +424,11 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
 
         @app.get("/test/config")
         def consume(
-            opencode: Annotated[OpenCodeConfig, Depends(get_opencode_config)],
-            mcp: Annotated[MCPConfig, Depends(get_mcp_config)],
+            opencode: Annotated[OpenCodeClientConfig, Depends(get_opencode_client_config)],
+            mcp: Annotated[MCPClientConfig, Depends(get_mcp_client_config)],
         ) -> dict:
-            self.assertIs(opencode, _OPENCODE_CONFIG)
-            self.assertIs(mcp, _MCP_CONFIG)
+            self.assertIs(opencode, _OPENCODE_CLIENT_CONFIG)
+            self.assertIs(mcp, _MCP_CLIENT_CONFIG)
             return {}
 
         with (
@@ -425,9 +442,9 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         with TestClient(app) as client:
             self.assertEqual(client.get("/test/config").status_code, 200)
 
-    def test_opencode_config_validates_url_model_and_timeout(self) -> None:
+    def test_opencode_client_config_validates_url_model_and_timeout(self) -> None:
         settings = {"base_url": "https://opencode.example.test", "model": "ollama/test", "timeout": 2}
-        self.assertEqual(OpenCodeConfig(**settings).base_url, settings["base_url"])
+        self.assertEqual(OpenCodeClientConfig(**settings).base_url, settings["base_url"])
         for name, value in (
             ("base_url", "relative/path"),
             ("base_url", "ftp://opencode.example.test"),
@@ -441,19 +458,21 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         ):
             message = "ollama/<model>" if name == "model" else name
             with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, message):
-                OpenCodeConfig(**(settings | {name: value}))
+                OpenCodeClientConfig(**(settings | {name: value}))
 
     def test_mcp_uses_its_own_config_and_releases_request_resources(self) -> None:
-        mcp = MCPConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.05)
-        override = MCPConfig(
+        mcp = MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.05)
+        override = MCPClientConfig(
             url="http://127.0.0.1:28766/mcp", token="mcp-override", timeout=0.025
         )
         self.assertNotIn(override.token, repr(override))
         app = _make_app(
-            opencode_config=OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test"),
-            mcp_config=mcp,
+            opencode_client_config=OpenCodeClientConfig(
+                base_url="http://127.0.0.1:14096", model="ollama/test"
+            ),
+            mcp_client_config=mcp,
         )
-        app.dependency_overrides[get_mcp_config] = lambda: override
+        app.dependency_overrides[get_mcp_client_config] = lambda: override
         events = []
         consumed = []
         session_objects = []
@@ -548,8 +567,8 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         self.assertEqual(len(set(session_objects)), 5)
 
     def test_mcp_tool_call_uses_the_session_response_timeout(self) -> None:
-        config = MCPConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.025)
-        app = _make_app(mcp_config=config)
+        config = MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.025)
+        app = _make_app(mcp_client_config=config)
         events = []
 
         @asynccontextmanager
@@ -578,7 +597,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             initialize.assert_awaited_once()
         self.assertEqual(events, ["transport closed"])
 
-    def test_mcp_config_accepts_only_valid_loopback_url_bearer_and_timeout(self) -> None:
+    def test_mcp_client_config_accepts_only_valid_loopback_url_bearer_and_timeout(self) -> None:
         defaults = {"url": "http://127.0.0.1:18766/mcp", "token": "synthetic-token"}
         for invalid in (
             {"url": "http://localhost:18766/mcp"},
@@ -590,4 +609,4 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             {"timeout": float("inf")},
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                MCPConfig(**(defaults | invalid))
+                MCPClientConfig(**(defaults | invalid))

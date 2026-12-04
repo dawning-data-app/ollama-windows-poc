@@ -66,7 +66,7 @@ src/viya_cron/
 
 ### HTTP API 依賴的 `python-implementation` 工作契約
 
-呼叫端將 `OpenCodeConfig` 與 `MCPConfig` 傳入下節的 `bootstrap_app`。
+呼叫端將 `OpenCodeClientConfig` 與 `MCPClientConfig` 傳入下節的 `bootstrap_app`，供 HTTP API 連線至既有的 OpenCode 與 MCP 服務。
 FastAPI lifespan 持有 OpenCode 的 `httpx.AsyncClient`，同一 app 的請求共用連線池。
 MCP provider 每次請求各自開啟並
 釋放 transport 和 session。Q1 路由沿用原 processor stub。
@@ -92,13 +92,13 @@ MCP provider 每次請求各自開啟並
 from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
 
 app = bootstrap_app(
-    opencode_config=opencode_config,
-    mcp_config=mcp_config,
+    opencode_client_config=opencode_client_config,
+    mcp_client_config=mcp_client_config,
 )
 ```
 
 需要直接提供入站 token 時，可呼叫
-`create_app(api_token=..., opencode_config=..., mcp_config=...)`。
+`create_app(api_token=..., opencode_client_config=..., mcp_client_config=...)`。
 
 | 欄位 | Topic 邊界 |
 | --- | --- |

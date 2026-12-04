@@ -14,7 +14,12 @@ from viya_cron.windows_llm.agent import Agent
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 
-from .config import MCPConfig, OpenCodeConfig, get_mcp_config, get_opencode_config
+from .config import (
+    MCPClientConfig,
+    OpenCodeClientConfig,
+    get_mcp_client_config,
+    get_opencode_client_config,
+)
 
 
 def get_http_client(request: Request) -> httpx.AsyncClient:
@@ -26,7 +31,7 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
 
 def get_opencode_client(
     client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
-    config: Annotated[OpenCodeConfig, Depends(get_opencode_config)],
+    config: Annotated[OpenCodeClientConfig, Depends(get_opencode_client_config)],
 ) -> OpenCodeClient:
     return OpenCodeClient(client=client, model=config.model)
 
@@ -38,7 +43,7 @@ def get_opencode_agent(
 
 
 async def get_mcp_session(
-    config: Annotated[MCPConfig, Depends(get_mcp_config)],
+    config: Annotated[MCPClientConfig, Depends(get_mcp_client_config)],
 ) -> AsyncIterator[ClientSession]:
     async with httpx.AsyncClient(
         headers={"Authorization": f"Bearer {config.token}"},

@@ -1,4 +1,4 @@
-"""Configuration values supplied when constructing the HTTP application."""
+"""Outbound client settings supplied to the HTTP application."""
 
 import math
 from dataclasses import dataclass, field
@@ -10,7 +10,7 @@ from viya_cron.windows_llm.opencode_agent.client import parse_opencode_model
 
 
 @dataclass(frozen=True)
-class OpenCodeConfig:
+class OpenCodeClientConfig:
     base_url: str
     model: str
     timeout: float = 120.0
@@ -39,7 +39,7 @@ class OpenCodeConfig:
 
 
 @dataclass(frozen=True)
-class MCPConfig:
+class MCPClientConfig:
     url: str
     token: str = field(repr=False)
     timeout: float = 5.0
@@ -63,9 +63,9 @@ class MCPConfig:
             raise ValueError("MCP timeout must be positive and finite.")
 
 
-def get_opencode_config(request: Request) -> OpenCodeConfig:
-    return request.app.state.opencode_config
+def get_opencode_client_config(request: Request) -> OpenCodeClientConfig:
+    return request.app.state.opencode_client_config
 
 
-def get_mcp_config(request: Request) -> MCPConfig:
-    return request.app.state.mcp_config
+def get_mcp_client_config(request: Request) -> MCPClientConfig:
+    return request.app.state.mcp_client_config
