@@ -4,18 +4,39 @@ import asyncio
 import os
 import socket
 import unittest
-from unittest.mock import Mock, patch
+from contextlib import asynccontextmanager
+from datetime import timedelta
+from typing import Annotated
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import httpx
 import uvicorn
+from anyio import create_memory_object_stream
+from fastapi import Depends
 from fastapi.testclient import TestClient
+from mcp import ClientSession, McpError
 
+from viya_cron.windows_llm.agent import Agent
+from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
+from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
+from viya_cron.windows_llm.presentation import http_api
 from viya_cron.windows_llm.presentation.http_api import (
     QuestionConclusion,
     QuestionProcessor,
     create_app,
     get_question_processor,
 )
+from viya_cron.windows_llm.presentation.http_api.dependencies import (
+    MCPConfig,
+    OpenCodeConfig,
+    get_http_client,
+    get_mcp_config,
+    get_mcp_session,
+    get_opencode_agent,
+    get_opencode_client,
+    get_opencode_config,
+)
+from viya_cron.windows_llm.presentation.http_api.dependencies import providers
 
 
 _PATH = "/v1/answers"
@@ -27,14 +48,19 @@ _CONCLUSION = "這是一則用於驗證往返的繁體中文結論。"
 _RESPONSE = {"question_id": "Q1", "conclusion": _CONCLUSION}
 
 
-def _make_app():
+def _make_app(
+    *,
+    opencode_config: OpenCodeConfig | None = None,
+    mcp_config: MCPConfig | None = None,
+):
     with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
-        return create_app()
+        return create_app(opencode_config=opencode_config, mcp_config=mcp_config)
 
 
 class WindowsLLMHTTPTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.app = _make_app()
+        with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
+            self.app = create_app()
         self.processor = Mock(spec=QuestionProcessor)
         self.processor.run.return_value = QuestionConclusion("Q1", _CONCLUSION)
         self.app.dependency_overrides[get_question_processor] = lambda: self.processor
@@ -150,3 +176,265 @@ class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def _stop_server(self, server: uvicorn.Server, task: asyncio.Task) -> None:
         server.should_exit = True
         await asyncio.wait_for(task, 5)
+
+
+class WindowsLLMHTTPDependencyTests(unittest.TestCase):
+    def test_http_pool_is_shared_by_requests_and_closed_once_per_lifespan(self) -> None:
+        config = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test", timeout=27)
+        app = _make_app(opencode_config=config)
+        second_app = _make_app(opencode_config=config)
+        received = []
+
+        def consume(client: Annotated[httpx.Client, Depends(get_http_client)]) -> dict:
+            received.append(client)
+            return {"session_url": str(client.build_request("POST", "/session").url),
+                    "timeout": client.timeout.read}
+
+        app.get("/test/pool")(consume)
+        second_app.get("/test/pool")(consume)
+
+        def track_client(**kwargs):
+            client = httpx.Client(**kwargs)
+            client.close = Mock(wraps=client.close)
+            return client
+
+        factory = Mock(side_effect=track_client)
+        with patch.object(http_api, "httpx", Mock(Client=factory)):
+            with TestClient(app) as first, TestClient(second_app) as second:
+                self.assertEqual(first.get("/test/pool").json(), {
+                    "session_url": f"{config.base_url}/session", "timeout": config.timeout,
+                })
+                self.assertEqual(first.get("/test/pool").status_code, 200)
+                self.assertEqual(second.get("/test/pool").status_code, 200)
+                self.assertIs(received[0], received[1])
+                self.assertIsNot(received[0], received[2])
+                received[0].close.assert_not_called()
+            for client in (received[0], received[2]):
+                client.close.assert_called_once_with()
+                self.assertTrue(client.is_closed)
+            self.assertIsNone(app.state.http_client)
+            self.assertIsNone(second_app.state.http_client)
+
+            with TestClient(app) as restarted:
+                self.assertEqual(restarted.get("/test/pool").status_code, 200)
+                self.assertIsNot(received[0], received[3])
+            received[3].close.assert_called_once_with()
+            self.assertIsNone(app.state.http_client)
+
+        self.assertEqual(factory.call_args_list, [
+            call(base_url=config.base_url, timeout=config.timeout, trust_env=False)
+        ] * 3)
+
+    def test_opencode_agent_composes_with_the_pool_and_overridden_model(self) -> None:
+        config = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/startup")
+        replacement = OpenCodeConfig(base_url="http://127.0.0.1:24096", model="ollama/override")
+        app = _make_app(opencode_config=config)
+        app.dependency_overrides[get_opencode_config] = lambda: replacement
+        resolved_agents = []
+        resolved_clients = []
+
+        @app.get("/test/agent")
+        def consume(
+            agent: Annotated[Agent, Depends(get_opencode_agent)],
+            client: Annotated[OpenCodeClient, Depends(get_opencode_client)],
+        ) -> dict:
+            resolved_agents.append(agent)
+            resolved_clients.append(client)
+            return {}
+
+        with (
+            patch.object(providers, "OpenCodeClient", wraps=OpenCodeClient) as make_client,
+            patch.object(providers, "OpenCodeAgent", wraps=OpenCodeAgent) as make_agent,
+            patch.object(OpenCodeClient, "answer_once") as answer_once,
+            TestClient(app) as test_client,
+        ):
+            self.assertEqual(test_client.get("/test/agent").status_code, 200)
+            pool = app.state.http_client
+            self.assertEqual(str(pool.base_url), config.base_url)
+            make_client.assert_called_once_with(client=pool, model=replacement.model)
+            make_agent.assert_called_once_with(client=resolved_clients[0])
+            self.assertIsInstance(resolved_agents[0], OpenCodeAgent)
+            answer_once.assert_not_called()
+
+    def test_agent_override_skips_the_unconfigured_opencode_dependencies(self) -> None:
+        app = _make_app()
+        agent = Mock(spec=Agent)
+        replacement = Mock(return_value=agent)
+        app.dependency_overrides[get_opencode_agent] = lambda: replacement()
+
+        @app.get("/test/agent")
+        def consume(injected: Annotated[Agent, Depends(get_opencode_agent)]) -> dict:
+            self.assertIs(injected, agent)
+            return {}
+
+        with patch.object(http_api, "httpx") as http, TestClient(app) as client:
+            self.assertEqual(client.get("/test/agent").status_code, 200)
+            http.Client.assert_not_called()
+        replacement.assert_called_once_with()
+
+    def test_only_requested_unconfigured_dependencies_fail(self) -> None:
+        app = _make_app()
+
+        @app.get("/test/pool")
+        def consume_http(_: Annotated[httpx.Client, Depends(get_http_client)]) -> dict:
+            self.fail("An unconfigured client must not reach the consumer.")
+
+        @app.get("/test/mcp")
+        async def consume_mcp(_: Annotated[ClientSession, Depends(get_mcp_session)]) -> dict:
+            self.fail("An unconfigured MCP session must not reach the consumer.")
+
+        with patch.object(providers, "httpx") as http, TestClient(app) as client:
+            with self.assertRaisesRegex(RuntimeError, "OpenCode HTTP client is unavailable"):
+                client.get("/test/pool")
+            with self.assertRaisesRegex(RuntimeError, "MCP configuration is unavailable"):
+                client.get("/test/mcp")
+            http.AsyncClient.assert_not_called()
+
+    def test_mcp_uses_its_own_config_and_releases_request_resources(self) -> None:
+        mcp = MCPConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.05)
+        override = MCPConfig(
+            url="http://127.0.0.1:28766/mcp", token="mcp-override", timeout=0.025
+        )
+        self.assertNotIn(override.token, repr(override))
+        app = _make_app(
+            opencode_config=OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test"),
+            mcp_config=mcp,
+        )
+        app.dependency_overrides[get_mcp_config] = lambda: override
+        events = []
+        consumed = []
+        session_objects = []
+        transport_clients = []
+        reader, writer = object(), object()
+
+        @asynccontextmanager
+        async def client_context():
+            events.append("client enter")
+            client = object()
+            transport_clients.append(client)
+            try:
+                yield client
+            finally:
+                events.append("client exit")
+
+        @asynccontextmanager
+        async def transport_context():
+            events.append("transport enter")
+            try:
+                yield reader, writer, None
+            finally:
+                events.append("transport exit")
+
+        @asynccontextmanager
+        async def session_context():
+            class Session:
+                async def initialize(self) -> None:
+                    events.append("initialize")
+                    if outcome == "initialize fails":
+                        raise ValueError("MCP test initialization failure")
+                    if outcome == "initialize times out":
+                        await asyncio.sleep(60)
+
+            session = Session()
+            session_objects.append(session)
+            events.append("session enter")
+            try:
+                yield session
+            finally:
+                events.append("session exit")
+
+        @app.get("/test/mcp")
+        async def consume(session: Annotated[ClientSession, Depends(get_mcp_session)]) -> dict:
+            consumed.append(session)
+            events.append("consumer")
+            if outcome == "consumer fails":
+                raise ValueError("MCP test consumer failure")
+            return {}
+
+        make_async_client = Mock(side_effect=lambda **_: client_context())
+        make_transport = Mock(side_effect=lambda *_, **__: transport_context())
+        make_session = Mock(side_effect=lambda *_, **__: session_context())
+        with (
+            patch.object(providers, "httpx", Mock(AsyncClient=make_async_client)),
+            patch.object(providers, "streamable_http_client", make_transport),
+            patch.object(providers, "ClientSession", make_session),
+            TestClient(app) as client,
+        ):
+            for outcome in ("success", "success", "consumer fails",
+                            "initialize fails", "initialize times out"):
+                with self.subTest(outcome=outcome):
+                    events.clear()
+                    if outcome == "success":
+                        self.assertEqual(client.get("/test/mcp").status_code, 200)
+                    elif outcome == "initialize times out":
+                        with self.assertRaises(TimeoutError):
+                            client.get("/test/mcp")
+                    else:
+                        with self.assertRaisesRegex(ValueError, "MCP test"):
+                            client.get("/test/mcp")
+
+                    expected = ["client enter", "transport enter", "session enter", "initialize"]
+                    if outcome in ("success", "consumer fails"):
+                        expected.append("consumer")
+                    self.assertEqual(events, expected + [
+                        "session exit", "transport exit", "client exit",
+                    ])
+                    make_async_client.assert_called_with(
+                        headers={"Authorization": f"Bearer {override.token}"},
+                        timeout=override.timeout,
+                        trust_env=False,
+                    )
+                    make_transport.assert_called_with(
+                        override.url, http_client=transport_clients[-1]
+                    )
+                    make_session.assert_called_with(
+                        reader, writer, read_timeout_seconds=timedelta(seconds=override.timeout)
+                    )
+
+        self.assertEqual(consumed, session_objects[:3])
+        self.assertEqual(len(set(session_objects)), 5)
+
+    def test_mcp_tool_call_uses_the_session_response_timeout(self) -> None:
+        config = MCPConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.025)
+        app = _make_app(mcp_config=config)
+        events = []
+
+        @asynccontextmanager
+        async def transport(*_, **__):
+            incoming, reader = create_memory_object_stream(1)
+            writer, outgoing = create_memory_object_stream(1)
+            try:
+                async with incoming, reader, writer, outgoing:
+                    yield reader, writer, None
+            finally:
+                events.append("transport closed")
+
+        @app.get("/test/mcp/timeout")
+        async def consume(session: Annotated[ClientSession, Depends(get_mcp_session)]) -> dict:
+            async with asyncio.timeout(1):
+                with self.assertRaises(McpError) as error:
+                    await session.call_tool("read_cas_table")
+            return {"code": error.exception.error.code}
+
+        with (
+            patch.object(providers, "streamable_http_client", transport),
+            patch.object(ClientSession, "initialize", new_callable=AsyncMock) as initialize,
+            TestClient(app) as client,
+        ):
+            self.assertEqual(client.get("/test/mcp/timeout").json(), {"code": 408})
+            initialize.assert_awaited_once()
+        self.assertEqual(events, ["transport closed"])
+
+    def test_mcp_config_accepts_only_valid_loopback_url_bearer_and_timeout(self) -> None:
+        defaults = {"url": "http://127.0.0.1:18766/mcp", "token": "synthetic-token"}
+        for invalid in (
+            {"url": "http://localhost:18766/mcp"},
+            {"url": "http://127.0.0.1:0/mcp"},
+            {"url": "http://127.0.0.1:invalid/mcp"},
+            {"token": "two words"},
+            {"token": "非 ASCII"},
+            {"timeout": 0},
+            {"timeout": float("inf")},
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                MCPConfig(**(defaults | invalid))

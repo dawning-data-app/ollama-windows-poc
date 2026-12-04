@@ -64,6 +64,25 @@ src/viya_cron/
 | `Non-Goal` | 實際產生業務答案、通用問答、批次與非同步作業。 |
 | `TestCase` | 精確回應欄位、繁中原文往返、成功一次及拒絕零次分派、認證順序、缺 token、未接線與錯誤遮蔽、Uvicorn loopback、完整離線回歸。 |
 
+### HTTP API 依賴的 `python-implementation` 工作契約
+
+呼叫端可在 `create_app(opencode_config=..., mcp_config=...)` 傳入
+`OpenCodeConfig` 與 `MCPConfig`。FastAPI lifespan 持有 OpenCode 的同步
+HTTP client，同一 app 的請求共用連線池。MCP provider 每次請求各自開啟並
+釋放 transport 和 session。Q1 路由沿用原 processor stub。
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | HTTP API 套件化、四個 FastAPI provider、Config VO、OpenCode app 連線池、MCP 請求 session、離線測試及本機審查圖件。 |
+| `Out-Of-Scope` | 正式 Q1 processor 接線、設定載入器、實機服務驗收、部署及發布。 |
+| `ReadOnly` | HTTP 契約文件、MCP 探針與 Server、OpenCode Client 與 Agent、作答管線、既有設定檔、`pyproject.toml`、`uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/presentation/http_api/` 的套件入口與 `dependencies/` 內的套件入口、`config.py` 和 `providers.py`。 |
+| `Deleted` | 原 `src/viya_cron/windows_llm/presentation/http_api.py`。 |
+| `Modify` | `README.md`、`tests/test_windows_llm_http_api.py`。 |
+| `Goal` | 呼叫端可透過 `Depends` 取得共用 HTTP client、請求專用 MCP session、OpenCode client 或 `Agent`。 |
+| `Non-Goal` | 從 `POST /v1/answers` 執行真實 Q1 作答，或改動既有作答與查表契約。 |
+| `TestCase` | 驗證 lifespan、四個 provider 的注入與覆寫、URL 與憑證分流、資源清理、Q1 HTTP 契約及完整離線回歸。 |
+
 ## Windows LLM 單張 CAS 表查詢
 
 由呼叫端開啟 CAS session。下列函式使用該 session，從指定表的 `event` 欄搜尋字面關鍵字。即使查無命中，結果仍包含該次查詢的 caslib 與表名。讀表或搜尋失敗時，既有例外會直接傳回呼叫端。
