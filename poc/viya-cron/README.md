@@ -14,7 +14,7 @@ uv run --locked python --version
 
 ## 後續程式目錄
 
-以下目錄供 `python-implementation` 使用。`viya_job/` 已提供固定題庫與結果 Writer，兩端執行入口留待後續接線，測試放在 `tests/`。
+以下目錄供 `python-implementation` 使用。`viya_job/` 已提供固定題庫、Windows LLM HTTP Client 與結果 Writer，排程入口留待後續接線，測試放在 `tests/`。
 
 ```text
 src/viya_cron/
@@ -31,7 +31,9 @@ src/viya_cron/
 │       ├── gateway.py
 │       └── protocols.py
 ├── viya_job/
+│   ├── config.py
 │   ├── question_prompts.py
+│   ├── windows_llm_client.py
 │   └── writer.py
 └── windows_llm/
     └── .gitkeep
@@ -43,7 +45,7 @@ src/viya_cron/
 | `src/viya_cron/integration/connection/` | 共用 CAS session 的建立與關閉。 |
 | `src/viya_cron/integration/config/` | 設定載入、驗證與資料模型。 |
 | `src/viya_cron/integration/table/` | CAS 表格存取。 |
-| `src/viya_cron/viya_job/` | 提供固定業務問題，並將已核對的結果寫入 CAS session 暫存表及讀回比對。 |
+| `src/viya_cron/viya_job/` | 提供固定業務問題、呼叫 Windows LLM API，並將已核對的結果寫入 CAS session 暫存表及讀回比對。 |
 | `src/viya_cron/windows_llm/` | Windows LLM HTTPS 端點的獨立入口，查詢核准來源並回傳結構化答案。僅透過 MCP 查詢時，入口不載入 SWAT。 |
 
 表格 Gateway 使用鎖定的 pandas 3.1.1 與 SWAT 1.17.2。`Gateway` 明確繼承 `Reader` 與 `Writer`，並接收呼叫端已開啟的 CAS session。接入 Viya Job 前，以隔離的 session 表驗證指定部署的表格權限、讀寫與清理。連線與清理的既有證據見 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
@@ -111,6 +113,52 @@ app = bootstrap_app(
 | `Goal` | 呼叫端提供兩份有效設定，組裝入口取得入站 token，FastAPI providers 可直接取得設定。 |
 | `Non-Goal` | 實機服務可達性驗收、Q1 作答或 HTTP 回應契約變更。 |
 | `TestCase` | 環境讀取時機、必填與設定驗證、入站與出站憑證分流、覆寫、資源清理及 HTTP 離線回歸。 |
+
+### Viya 呼叫端的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 同步 HTTP Client、獨立 Config、注入 HTTPX Client、Q1 本機往返與實際請求 Headers 驗證。 |
+| `Out-Of-Scope` | 跨主機 HTTPS、部署端 Header allowlist、真實 Q1 processor、CAS 回寫與 SAS Viya 排程。 |
+| `ReadOnly` | Windows FastAPI 與 HTTP 契約、固定題庫、Writer、CAS 整合、`pyproject.toml`、`uv.lock`。 |
+| `Written` | `src/viya_cron/viya_job/config.py`、`src/viya_cron/viya_job/windows_llm_client.py`、`tests/test_viya_job_windows_llm_client.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | `README.md`，補上本機設定、呼叫範例及驗收命令。 |
+| `Goal` | 本機送出一次 Q1 請求，取得原題號與繁中結論。 |
+| `Non-Goal` | 批次問答、背景作答、通用 HTTP Client。 |
+| `TestCase` | Loopback 成功與實際 Headers、401 零分派、422、500、傳輸與回應錯誤、Config 驗證、離線回歸。 |
+
+呼叫端先建立並管理同步 `httpx.Client`，再將它與 Config 傳入
+`WindowsLLMClient`。以下範例使用本機 FastAPI 的位址與對應的入站 token。
+
+```python
+from os import environ
+
+import httpx
+
+from viya_cron.viya_job.config import WindowsLLMClientConfig
+from viya_cron.viya_job.windows_llm_client import WindowsLLMClient
+
+config = WindowsLLMClientConfig(
+    base_url=environ["VIYA_WINDOWS_LLM_API_URL"],  # 如 http://127.0.0.1:8765
+    token=environ["VIYA_WINDOWS_LLM_API_TOKEN"],
+)
+with httpx.Client(trust_env=False) as http_client:
+    answer = WindowsLLMClient(config, http_client=http_client).answer("Q1")
+```
+
+每次 `answer` 使用設定的逾時，送出含單一 `question_id` 的同步
+`POST /v1/answers`。應用層 Headers 為 Bearer `Authorization` 和 JSON
+`Content-Type`。以本機 FastAPI 驗收這兩個 Headers，部署端
+allowlist 留待部署驗證。HTTP 錯誤透過 `WindowsLLMClientError.status_code`
+提供原狀態碼。由呼叫端管理注入的 transport、代理和連線生命週期。
+
+在 `poc/viya-cron/` 執行以下命令。測試自行啟動本機 FastAPI 並注入 Q1
+processor 替身。
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
 
 ## Windows LLM 單張 CAS 表查詢
 
