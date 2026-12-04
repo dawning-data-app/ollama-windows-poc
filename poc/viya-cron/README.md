@@ -236,6 +236,88 @@ result = pipeline.run("Q2")
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
+## Windows LLM 的 OpenCode 繁中作答
+
+使用 OpenCode v1.19.5 的本機 Server API。呼叫端提供 `AnswerPipeline` 的結果與對應的固定題文，
+`OpenCodeAgent` 將它們轉成自然的繁體中文，原有的 `AnswerResult` 仍可供呼叫端核對來源。
+本題目的 OpenCode 設定停用工具與 MCP，模型只收到題文、題號、狀態、答案與判定原因。
+
+### 啟動專用 OpenCode
+
+確認 `opencode --version` 輸出 `1.19.5`，以及本機 Ollama 已載入 `qwen3.5:9b`。
+使用專用工作目錄與獨立的 OpenCode 設定目錄啟動。以下指令從 `poc/viya-cron/` 執行。
+
+```sh
+viya_opencode_dir=$(mktemp -d)
+mkdir -p "$viya_opencode_dir/workspace"
+cp config/opencode.agent.example.json "$viya_opencode_dir/workspace/opencode.json"
+
+(
+  cd "$viya_opencode_dir/workspace" || exit 1
+  export XDG_CONFIG_HOME="$viya_opencode_dir/config"
+  export XDG_DATA_HOME="$viya_opencode_dir/data"
+  export XDG_STATE_HOME="$viya_opencode_dir/state"
+  export XDG_CACHE_HOME="$viya_opencode_dir/cache"
+  export OPENCODE_DISABLE_DEFAULT_PLUGINS=true OPENCODE_DISABLE_MODELS_FETCH=true
+  export VIYA_CRON_OLLAMA_BASE_URL=http://127.0.0.1:11434/v1
+  opencode serve --hostname 127.0.0.1 --port 4096
+)
+```
+
+Windows 可在獨立 PowerShell 視窗用 `$env:名稱` 設定相同環境變數，切換至存放
+`opencode.json` 的專用目錄後執行同一行 `opencode serve`。若調整 Ollama 模型，設定範例與
+Python 呼叫須使用同一個 `ollama/<model>`。
+
+### 從 Pipeline 生成繁中回答
+
+從同一 uv 專案用 `PYTHONPATH=src uv run --locked python` 執行下列範例。傳入前節組好的
+`AnswerPipeline` 和指定題號。呼叫端建立並關閉 `httpx.Client`。120 秒是 HTTPX 請求逾時。
+
+```python
+import httpx
+
+from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
+from viya_cron.windows_llm.agent import Agent, AgentContext
+from viya_cron.windows_llm.answer_pipeline import AnswerPipeline, AnswerResult
+from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
+
+
+def generate_answer(pipeline: AnswerPipeline, question_id: str) -> tuple[AnswerResult, str]:
+    question = next(item for item in QUESTION_PROMPTS if item.question_id == question_id)
+    result = pipeline.run(question.question_id)
+    with httpx.Client(
+        base_url="http://127.0.0.1:4096", timeout=120.0, trust_env=False
+    ) as client:
+        agent: Agent = OpenCodeAgent(client=client, model="ollama/qwen3.5:9b")
+        return result, agent.generate(result, AgentContext(question.text))
+```
+
+每次生成使用新 session。生成逾時時，Agent 嘗試中止本次 session，再刪除它。取得 session ID 的
+其他路徑也會嘗試刪除。中止與刪除的請求逾時各為 5 秒。生成失敗以 `AgentGenerationError`
+回報，若同時發生清理失敗，保留原始錯誤。只有清理失敗時，回報清理錯誤。
+
+### OpenCode Agent 的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | `Agent` Protocol、題文與固定提示值物件、直接注入 `httpx.Client` 的 `OpenCodeAgent`、OpenCode 設定範例及驗收。 |
+| `Out-Of-Scope` | Viya HTTPS、Cron、CAS、MCP、Writer、部署及 OpenCode 服務程序管理。 |
+| `ReadOnly` | `AnswerPipeline`、Q1–Q6 Handler、固定題庫、既有資料契約及目標流程圖。 |
+| `Written` | `src/viya_cron/windows_llm/agent.py`、`src/viya_cron/windows_llm/opencode_agent.py`、`config/opencode.agent.example.json`、`tests/test_opencode_agent.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁、`pyproject.toml`、`uv.lock`。將已鎖定的 `httpx==0.29.0` 列為直接依賴。 |
+| `Goal` | 呼叫端以結構化結果與對應題文取得忠實、自然的繁體中文。 |
+| `Non-Goal` | 共用 `OpenCodeClient`、社群 SDK 包裝、通用問答及提示詞管理。 |
+| `TestCase` | HTTPX MockTransport 驗證六種答案、四種狀態、錯誤與 session 清理順序，並核對呼叫端仍擁有 client。實機用合成 Q1、Q5、Q6 驗證繁中結果與清理。 |
+
+```sh
+uv lock --offline --check
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
+
+實機驗收記錄 OpenCode 版本、Ollama 模型與輸出。Q1 核對廠商、活動類型及租期。Q5 核對
+未見租用紀錄的區間、天數及可租性未知。Q6 核對涵蓋期間及超出期間的租用紀錄與可租性皆未知。
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。
@@ -394,7 +476,7 @@ Handler 使用非空文字欄位、唯一列 ID，以及同屬 `source_month` �
 ```powershell
 $env:PYTHONPATH = 'src'
 uv sync --locked
-uv run --locked python -m viya_cron.windows_llm.mcp_server `
+uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
   --input-root $env:CAS_INPUT_ROOT --config $env:CAS_CONFIG_FILE --port 8766 `
   --caslib '<核准 caslib>' --table-name '<核准表名>' --search-column '<搜尋欄位>'
 ```

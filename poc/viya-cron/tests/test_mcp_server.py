@@ -17,7 +17,7 @@ import uvicorn
 
 from viya_cron.integration.config.models import Config
 from viya_cron.integration.connection.factory import Factory
-from viya_cron.windows_llm.mcp_server import create_server
+from viya_cron.windows_llm.presentation.mcp_server import create_server
 
 
 _TOOL = "search_cas_table"

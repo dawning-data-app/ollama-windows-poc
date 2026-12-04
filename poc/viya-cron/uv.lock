@@ -668,6 +668,7 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "httpx" },
     { name = "mcp" },
     { name = "pandas" },
     { name = "python-dotenv" },
@@ -677,6 +678,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.133.0,<1" },
+    { name = "httpx", specifier = "==0.29.0" },
     { name = "mcp", specifier = "==1.30.0" },
     { name = "pandas", specifier = "==3.1.1" },
     { name = "python-dotenv", specifier = ">=1.2.4" },

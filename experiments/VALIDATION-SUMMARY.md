@@ -171,6 +171,34 @@ PR #18 於 2026-12-02 18:08:51（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #19 於 2026-12-04 10:59:27（UTC+8）合併至 `main` 並關閉，合併提交為 `6188a75`，驗收 tag 為 `viya-cron-q2-q6-mcp-answer-v0.1.0`。 [PR #19](https://github.com/dawning-data-app/ollama-windows-poc/pull/19)
 
+## SAS Viya Cron Windows MCP 啟動入口搬遷
+
+Windows PowerShell 啟動命令改用 `viya_cron.windows_llm.presentation.mcp_server`。Git 確認服務檔案內容完整搬移，README 的現行啟動命令與兩處測試匯入同步切換。OpenCode 沿用 `http://127.0.0.1:8766/mcp` 和 Bearer token，透過原有兩項唯讀工具查詢核准的 CAS 表。 [Windows MCP 啟動說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 新模組入口 | 通過。在合併提交 `a30ab04` 執行 `python -m viya_cron.windows_llm.presentation.mcp_server --help`，退出碼為 `0`，顯示全部六個既有啟動參數，無須 CAS 憑證。 |
+| Loopback MCP 與作答 | 通過。以 CAS 替身驗證 `search_cas_table` 和 `read_cas_table` 的資料與來源。兩項工具在缺少或帶入錯誤的 Bearer token 時均回 `401`，且未建立 CAS session。Q1–Q6 作答回歸通過。 [服務測試](../poc/viya-cron/tests/test_mcp_server.py) · [作答測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| 完整離線回歸 | 通過。功能提交 `d2f9503` 與合併提交 `a30ab04` 各通過 112 項鎖定環境測試。 |
+
+本次驗收使用 macOS 的鎖定環境及 CAS 替身。新入口在 Windows 實機的啟動、OpenCode 與真實 CAS 連線，以及 repo 外捷徑和排程腳本的啟動命令，留待部署確認。 [既有 Windows 實機驗收](#sas-viya-cron-單表唯讀-cas-mcp)
+
+PR #21 於 2026-12-04 13:22:11（UTC+8）合併至 `main` 並關閉，合併提交為 `a30ab04`，驗收 tag 為 `viya-cron-windows-mcp-entrypoint-v0.1.0`。 [PR #21](https://github.com/dawning-data-app/ollama-windows-poc/pull/21)
+
+## SAS Viya Cron OpenCode Agent 繁中作答
+
+呼叫端將既有 `AnswerResult` 與對應題文交給 `OpenCodeAgent`。Agent 使用注入的 `httpx.Client` 呼叫 OpenCode v1.19.5 Server API，管理本次作答的 session。Python 呼叫端負責關閉 HTTP client 並保留結構化來源。 `httpx==0.29.0` 從既有鎖定版本列為直接依賴。 [組裝及驗收說明](../poc/viya-cron/README.md#windows-llm-的-opencode-繁中作答)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 鎖檔與離線回歸 | 通過。功能提交 `c53039a` 與合併提交 `0a2a6fd` 各通過 118 項鎖定環境測試。`uv lock --offline --check` 通過，既有套件版本及雜湊維持原值。 |
+| HTTP 契約與清理 | 通過。以 HTTPX MockTransport 核對六種答案資料與四種結果狀態、HTTP 回應驗證、逾時後先中止再刪除的順序，以及成功和失敗後 client 仍可由呼叫端使用。 [Agent 測試](../poc/viya-cron/tests/test_opencode_agent.py) |
+| OpenCode 與 Ollama 實機作答 | 通過。於 macOS 使用本機 OpenCode `1.19.5` 及 Ollama `qwen3.5:9b`，以合成 `AnswerResult` 驗證 Q1 的廠商、活動類型與租期，Q5 的 7/2–7/4、7/10–7/11 共 5 天及可租性未知，和 Q6 的 2026 年 1–10 月涵蓋期間及超出期間的未知狀態。核對三題完成後，驗收服務的 session 清單為空。 |
+
+OpenCode 實機作答證據取自功能提交 `c53039a`。Windows 與正式 CAS 的整合仍待驗證。
+
+PR #22 於 2026-12-04 13:36:58（UTC+8）合併至 `main` 並關閉，合併提交為 `0a2a6fd`，驗收 tag 為 `viya-cron-opencode-agent-v0.1.0`。 [PR #22](https://github.com/dawning-data-app/ollama-windows-poc/pull/22)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
