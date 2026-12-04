@@ -187,7 +187,7 @@ PR #21 於 2026-12-04 13:22:11（UTC+8）合併至 `main` 並關閉，合併提�
 
 ## SAS Viya Cron OpenCode Agent 繁中作答
 
-呼叫端將既有 `AnswerResult` 與對應題文交給 `OpenCodeAgent`。Agent 使用注入的 `httpx.Client` 呼叫 OpenCode v1.19.5 Server API，管理本次作答的 session。Python 呼叫端負責關閉 HTTP client 並保留結構化來源。 `httpx==0.29.0` 從既有鎖定版本列為直接依賴。 [組裝及驗收說明](../poc/viya-cron/README.md#windows-llm-的-opencode-繁中作答)
+PR #22 的初版接收既有 `AnswerResult` 與對應題文。當時 `OpenCodeAgent` 使用注入的 `httpx.Client` 呼叫 OpenCode v1.19.5 Server API，管理本次作答的 session。Python 呼叫端負責關閉 HTTP client 並保留結構化來源。 `httpx==0.29.0` 從既有鎖定版本列為直接依賴。 [組裝及驗收說明](../poc/viya-cron/README.md#windows-llm-的-opencode-繁中作答)
 
 | 驗收項目 | 結果與證據 |
 |---|---|
@@ -239,6 +239,21 @@ PR #20 於 2026-12-04 14:16:22（UTC+8）合併至 `main` 並關閉，合併提�
 從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。
 
 PR #23 於 2026-12-04 14:19:35（UTC+8）合併至 `main` 並關閉，合併提交為 `3c70bdf`，驗收 tag 為 `viya-cron-token-capacity-v0.1.0`。 [PR #23](https://github.com/dawning-data-app/ollama-windows-poc/pull/23)
+
+## SAS Viya Cron OpenCode Agent 直接注入與單次作答
+
+呼叫端用 HTTPX client 與模型組裝 `OpenCodeClient`，再透過 `OpenCodeAgent(client=client)` 注入。公開匯入路徑沿用。Agent 組裝題文與 `AnswerResult`，由 `OpenCodeClient.answer_once()` 管理單次作答的 session。 [組裝說明](../poc/viya-cron/README.md#從-pipeline-生成繁中回答) · [Client 原始碼](../poc/viya-cron/src/viya_cron/windows_llm/opencode_agent/client.py)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 注入與作答契約 | 通過。全新 Python 程序核對舊公開匯入，Client 替身核對 Agent 只呼叫一次 `answer_once()` 並傳入預期資料。HTTPX MockTransport 核對 Q1–Q6、四種結果狀態與 HTTPX client 仍由呼叫端持有。 [Agent 測試](../poc/viya-cron/tests/test_opencode_agent.py) |
+| Session 清理與錯誤 | 通過。建立逾時時保留原始原因，只送出建立請求。作答逾時時先中止再刪除。成功回答要等刪除確認。生成與清理同時失敗時，公開例外保留主要錯誤、原始原因與依序附加的清理註記。 |
+| 鎖檔與離線回歸 | 通過。解衝突後的 feature 快照與合併提交 `ce212f8` 各通過 137 項離線測試，合併快照的 `uv lock --offline --check` 也通過。 |
+| Codex Code Review | 已審查 PR 最終提交 `cffed30`，回報無發現事項。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/25#issuecomment-7403587966) |
+
+本次驗收使用 macOS 的鎖定環境與 HTTPX 替身。OpenCode 與 Ollama 實機作答證據見 [PR #22 的驗收紀錄](#sas-viya-cron-opencode-agent-繁中作答)。
+
+PR #25 於 2026-12-04 14:40:23（UTC+8）合併至 `main` 並關閉，合併提交為 `ce212f8`，驗收 tag 為 `viya-cron-opencode-agent-v0.2.0`。 [PR #25](https://github.com/dawning-data-app/ollama-windows-poc/pull/25)
 
 ## Local Excel POC
 

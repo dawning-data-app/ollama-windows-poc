@@ -56,3 +56,5 @@ PR #24 已將 Windows LLM 的 `ContextBudget` 合併至 `main`。它依呼叫端
 PR #20 已將 Windows LLM 的同步 `POST /v1/answers` 合併至 `main`。本機 Uvicorn 以替身驗證 Q1 只分派一次，成功回傳原題號及繁中結論。合併提交 `9135dc0` 的 129 項離線測試全數通過，標記為 `viya-cron-windows-llm-http-api-v0.1.0`。 [HTTP 契約驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-q1-http-契約) · [PR #20](https://github.com/dawning-data-app/ollama-windows-poc/pull/20)
 
 PR #23 已將 Windows LLM Token 容量 Policy 合併至 `main`。呼叫端提供剩餘量與本次需求量，Policy 回傳 `FITS` 或 `DOES_NOT_FIT`。合併提交 `3c70bdf` 的 133 項離線測試全數通過，標記為 `viya-cron-token-capacity-v0.1.0`。 [Token 容量驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-token-容量判定) · [PR #23](https://github.com/dawning-data-app/ollama-windows-poc/pull/23)
+
+PR #25 已將 OpenCode Agent 直接注入與單次作答 session 管理合併至 `main`。呼叫端先建立 `OpenCodeClient`，再注入 Agent。Client 透過 `answer_once()` 完成作答與清理，Agent 組裝作答資料並轉譯公開錯誤。合併提交 `ce212f8` 的 137 項離線測試全數通過，標記為 `viya-cron-opencode-agent-v0.2.0`。 [單次作答驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-agent-直接注入與單次作答) · [PR #25](https://github.com/dawning-data-app/ollama-windows-poc/pull/25)
