@@ -318,6 +318,24 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 實機驗收記錄 OpenCode 版本、Ollama 模型與輸出。Q1 核對廠商、活動類型及租期。Q5 核對
 未見租用紀錄的區間、天數及可租性未知。Q6 核對涵蓋期間及超出期間的租用紀錄與可租性皆未知。
 
+### Token 容量 Policy 的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 在 `windows_llm/token_capacity/` 新增容量 Policy、Enum 與離線單元測試。 |
+| `Out-Of-Scope` | OpenCode、Ollama、HTTP、MCP、既有作答流程接線、部署及其他 Windows LLM 檔案搬遷。 |
+| `ReadOnly` | 既有 Agent、作答管線、測試、服務設定、`pyproject.toml` 與 `uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/token_capacity/policy.py`、`tests/test_token_capacity.py`。本機審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁新增 Token 容量 Policy 工作契約。 |
+| `Goal` | 呼叫端以同一模型與計算基準提供已知的剩餘及所需 token 數，取得可供後續 Strategy 使用的容量 Enum。 |
+| `Non-Goal` | Token 估算、模型容量探測、額度保留、固定門檻、Strategy 選擇及 fallback。 |
+| `TestCase` | 從公開模組匯入並驗證容量比較、零值、Enum 值，以及兩個參數各自的無效型別與負值。 |
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。
