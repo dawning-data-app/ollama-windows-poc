@@ -1,15 +1,19 @@
 """Synchronous HTTP contract for the Windows LLM question processor."""
 
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from hmac import compare_digest
 from typing import Annotated, Literal, Protocol
 
+import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict
+
+from .dependencies.config import MCPConfig, OpenCodeConfig
 
 
 _TOKEN_ENV = "VIYA_WINDOWS_LLM_API_TOKEN"
@@ -43,12 +47,37 @@ def get_question_processor() -> QuestionProcessor | None:
     return None
 
 
-def create_app() -> FastAPI:
+def create_app(
+    *,
+    opencode_config: OpenCodeConfig | None = None,
+    mcp_config: MCPConfig | None = None,
+) -> FastAPI:
     token = os.environ.get(_TOKEN_ENV, "")
     if not token.strip():
         raise ValueError(f"{_TOKEN_ENV} must contain a nonblank Bearer token.")
     expected_token = token.encode("utf-8")
-    app = FastAPI(title="Windows LLM Question API")
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        config = app.state.opencode_config
+        if config is None:
+            yield
+            return
+
+        client = httpx.Client(
+            base_url=config.base_url, timeout=config.timeout, trust_env=False
+        )
+        app.state.http_client = client
+        try:
+            yield
+        finally:
+            app.state.http_client = None
+            client.close()
+
+    app = FastAPI(title="Windows LLM Question API", lifespan=lifespan)
+    app.state.opencode_config = opencode_config
+    app.state.mcp_config = mcp_config
+    app.state.http_client = None
 
     @app.middleware("http")
     async def authenticate_answer_request(
