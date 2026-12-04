@@ -540,6 +540,45 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 日常回歸使用小型 fixture。官方檔驗收另將同一批文字直接交給 `tokenizers` 的 encoder，
 以停用自動特殊 token 時的 token IDs 長度作為預期值，逐筆核對元件輸出。
 
+### CAS 命中列 JSON 交付的 `python-implementation` 工作契約
+
+`MatchRowsJsonEncoder.encode(rows)` 驗證欄名並產生緊湊的單行 JSON 陣列。
+呼叫端每批只編碼、計數各一次，再用 `TokenCapacityPolicy` 判定容量並將結果交給
+`JsonMatchRowsStrategy`。容量足夠時交回計數用的原字串。容量不足時，寫完並關閉內容相同的
+UTF-8 `.json` 後才交回 `ArtifactRef`。呼叫端在同一個 `with` 內完成讀取並關閉檔案。
+若非同步讀取，須在退出前等候完成。Strategy 在正常或例外退出時清理該批暫存檔，
+既有 JSONL 入口仍依原契約交付。
+`JsonArtifactStore` 顯式實作 `ArtifactStore[JsonArtifactBatch]`，接收已編碼原文與原始列數。JSONL 仍接收 `MatchRows`。
+
+```python
+from viya_cron.windows_llm.match_rows_json import MatchRowsJsonEncoder
+from viya_cron.windows_llm.token_capacity.policy import TokenCapacityPolicy
+from viya_cron.windows_llm.token_capacity.strategy import JsonMatchRowsStrategy
+
+text = MatchRowsJsonEncoder.encode(rows)
+decision = TokenCapacityPolicy.evaluate(
+    remaining_tokens=remaining_tokens,
+    required_tokens=tokenizer.count_tokens(text),
+)
+strategy = JsonMatchRowsStrategy(directory)
+with strategy.prepare(text, row_count=len(rows.index), decision=decision) as prepared:
+    consume(prepared)
+```
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 獨立 Encoder 的欄名驗證與單行 JSON 編碼、呼叫端編碼與計數範例、依外部容量判定交付、暫存檔生命週期、離線驗收與本機審查圖件。 |
+| `Out-Of-Scope` | 整筆 Prompt 預算與保留額度、ContextBuilder 的 OpenCode part 轉換、Agent／Client 接線、CAS／HTTP／MCP 契約、大檔分段讀取及部署。 |
+| `ReadOnly` | `MatchRows`、`Tokenizer`、`TokenCapacityPolicy`、`ArtifactRef`、既有 `MatchRowsStrategy` 與 JSONL Store 的交付行為、既有測試行為、OpenCode 程式、`pyproject.toml` 與 `uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/match_rows_json.py`、`src/viya_cron/windows_llm/artifact_store/json.py`、`tests/test_json_match_rows_strategy.py`。本機審查圖件存於 repo 外或 worktree 的忽略目錄。 |
+| `Deleted` | 無。 |
+| `Modify` | `src/viya_cron/windows_llm/token_capacity/strategy.py` 新增 `JsonMatchRowsStrategy`，`src/viya_cron/windows_llm/artifact_store/protocols.py` 以泛型描述各 Store 的輸入，`tests/test_artifact_store.py` 補上 JSONL Store 的輸入型別，本頁新增工作契約。 |
+| `Goal` | 計數與交付使用同一份 JSON 原文，暫存引用含絕對路徑及原始列數。 |
+| `Non-Goal` | 還原 DataFrame index 或 dtype、非同步 Store API、長期保留、程序強制終止後回收殘檔、依賴變更與資料遷移。 |
+| `TestCase` | 驗證 JSON Store 顯式繼承共用契約、Encoder 公開介面、欄名與換行還原、呼叫端單次編碼及計數、容量臨界值、Strategy 的外部判定、UTF-8 位元組一致、關檔後交付、重疊使用範圍、失敗清理及既有 JSONL 回歸。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v`。
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。

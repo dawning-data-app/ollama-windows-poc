@@ -5,8 +5,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from viya_cron.windows_llm.searcher import MatchRows
-
 
 @dataclass(frozen=True)
 class ArtifactRef:
@@ -16,7 +14,7 @@ class ArtifactRef:
     row_count: int
 
 
-class ArtifactStore(Protocol):
-    def materialize(self, rows: MatchRows) -> AbstractContextManager[ArtifactRef]:
+class ArtifactStore[BatchT](Protocol):
+    def materialize(self, rows: BatchT) -> AbstractContextManager[ArtifactRef]:
         """Keep one batch readable until the caller exits the context."""
         ...
