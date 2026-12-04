@@ -50,3 +50,9 @@ PR #19 已將 Q2–Q6 Handler、`AnswerPipeline` 接線與核准單表的唯讀 
 PR #21 已將 Windows 唯讀 MCP 的啟動入口搬至 `viya_cron.windows_llm.presentation.mcp_server`。合併提交 `a30ab04` 的新入口 `--help` 與 112 項離線測試全數通過，標記為 `viya-cron-windows-mcp-entrypoint-v0.1.0`。 [入口搬遷驗證摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-mcp-啟動入口搬遷) · [PR #21](https://github.com/dawning-data-app/ollama-windows-poc/pull/21)
 
 PR #22 已將 Viya Cron 的 Python `Agent` 與 `OpenCodeAgent` 合併至 `main`。本機 OpenCode 與 Ollama 通過合成 Q1、Q5、Q6 的繁中作答和 session 清理驗收。合併提交 `0a2a6fd` 的 118 項鎖定環境離線測試全數通過，標記為 `viya-cron-opencode-agent-v0.1.0`。 [OpenCode Agent 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-agent-繁中作答) · [PR #22](https://github.com/dawning-data-app/ollama-windows-poc/pull/22)
+
+PR #24 已將 Windows LLM 的 `ContextBudget` 合併至 `main`。它依呼叫端提供的模型視窗與五項 token 扣抵計算可再加入的 context 額度。合併提交 `82d38c2` 的 121 項離線測試全數通過，標記為 `viya-cron-context-budget-v0.1.0`。 [ContextBudget 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-contextbudget) · [PR #24](https://github.com/dawning-data-app/ollama-windows-poc/pull/24)
+
+PR #20 已將 Windows LLM 的同步 `POST /v1/answers` 合併至 `main`。本機 Uvicorn 以替身驗證 Q1 只分派一次，成功回傳原題號及繁中結論。合併提交 `9135dc0` 的 129 項離線測試全數通過，標記為 `viya-cron-windows-llm-http-api-v0.1.0`。 [HTTP 契約驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-q1-http-契約) · [PR #20](https://github.com/dawning-data-app/ollama-windows-poc/pull/20)
+
+PR #23 已將 Windows LLM Token 容量 Policy 合併至 `main`。呼叫端提供剩餘量與本次需求量，Policy 回傳 `FITS` 或 `DOES_NOT_FIT`。合併提交 `3c70bdf` 的 133 項離線測試全數通過，標記為 `viya-cron-token-capacity-v0.1.0`。 [Token 容量驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-token-容量判定) · [PR #23](https://github.com/dawning-data-app/ollama-windows-poc/pull/23)

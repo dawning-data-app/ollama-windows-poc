@@ -48,6 +48,22 @@ src/viya_cron/
 
 表格 Gateway 使用鎖定的 pandas 3.1.1 與 SWAT 1.17.2。`Gateway` 明確繼承 `Reader` 與 `Writer`，並接收呼叫端已開啟的 CAS session。接入 Viya Job 前，以隔離的 session 表驗證指定部署的表格權限、讀寫與清理。連線與清理的既有證據見 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
 
+## Windows LLM cron HTTP 契約
+
+首期透過同步 `POST /v1/answers` 驗收 Q1 請求。測試以 processor 替身驗證同題號和繁中結論的往返。 [HTTP 契約及驗收命令](src/viya_cron/windows_llm/presentation/http-contract.md)
+
+| 欄位 | `python-implementation` topic 邊界 |
+| --- | --- |
+| `In-Scope` | FastAPI 路由、Bearer 認證、`QuestionProcessor` 和 `QuestionConclusion`、依賴覆寫測試、Uvicorn loopback 與本機審查圖件。 |
+| `Out-Of-Scope` | 真實 processor、OpenCode／MCP／CAS 接線、MCP 搬遷、資源 session 生命週期、六題專用答案 schema、Viya 排程與回寫、跨主機 HTTPS。 |
+| `ReadOnly` | 既有作答管線、題目 handlers、MCP Server 與其測試、CAS 整合層、`viya_job/`、歷史 `https-contract.md`。 |
+| `Written` | `src/viya_cron/windows_llm/presentation/http_api.py`、同目錄的 `http-contract.md`、`tests/test_windows_llm_http_api.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | `README.md`、`pyproject.toml`、`uv.lock`。 |
+| `Goal` | 使用替身驗證 Q1 只分派一次，且在同一次 HTTP 回應取得原題號及繁中結論。 |
+| `Non-Goal` | 實際產生業務答案、通用問答、批次與非同步作業。 |
+| `TestCase` | 精確回應欄位、繁中原文往返、成功一次及拒絕零次分派、認證順序、缺 token、未接線與錯誤遮蔽、Uvicorn loopback、完整離線回歸。 |
+
 ## Windows LLM 單張 CAS 表查詢
 
 由呼叫端開啟 CAS session。下列函式使用該 session，從指定表的 `event` 欄搜尋字面關鍵字。即使查無命中，結果仍包含該次查詢的 caslib 與表名。讀表或搜尋失敗時，既有例外會直接傳回呼叫端。
@@ -322,6 +338,24 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 `AgentGenerationError`。這兩個類別的 `__module__` 改為
 `viya_cron.windows_llm.opencode_agent.agent`。原本傳給 Agent 的 HTTPX client 和模型參數改在
 建立 `OpenCodeClient` 時傳入，再用 `OpenCodeAgent(client=client)` 注入。
+
+### Token 容量 Policy 的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 在 `windows_llm/token_capacity/` 新增容量 Policy、Enum 與離線單元測試。 |
+| `Out-Of-Scope` | OpenCode、Ollama、HTTP、MCP、既有作答流程接線、部署及其他 Windows LLM 檔案搬遷。 |
+| `ReadOnly` | 既有 Agent、作答管線、測試、服務設定、`pyproject.toml` 與 `uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/token_capacity/policy.py`、`tests/test_token_capacity.py`。本機審查圖件存於 repo 外。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁新增 Token 容量 Policy 工作契約。 |
+| `Goal` | 呼叫端以同一模型與計算基準提供已知的剩餘及所需 token 數，取得可供後續 Strategy 使用的容量 Enum。 |
+| `Non-Goal` | Token 估算、模型容量探測、額度保留、固定門檻、Strategy 選擇及 fallback。 |
+| `TestCase` | 從公開模組匯入並驗證容量比較、零值、Enum 值，以及兩個參數各自的無效型別與負值。 |
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
 
 ## Viya Job 固定題庫
 
