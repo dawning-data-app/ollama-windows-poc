@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 import unittest
+from unittest.mock import Mock
 
 import httpx
 
@@ -24,6 +25,7 @@ from viya_cron.windows_llm.answer_pipeline import (
     UncoveredRange,
 )
 from viya_cron.windows_llm.opencode_agent import AgentGenerationError, OpenCodeAgent
+from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 
 _SESSION = "/session/ses_example"
 _QUESTION = AgentContext("請問這幾天有租用紀錄嗎？")
@@ -69,7 +71,8 @@ class OpenCodeAgentTests(unittest.TestCase):
             transport=httpx.MockTransport(respond),
         )
         self.addCleanup(client.close)
-        agent: Agent = OpenCodeAgent(client=client, model="ollama/qwen-test")
+        opencode = OpenCodeClient(client=client, model="ollama/qwen-test")
+        agent: Agent = OpenCodeAgent(client=opencode)
         return agent, client, requests
 
     def assert_calls(self, requests, expected):
@@ -89,6 +92,20 @@ assert OpenCodeAgent is agent.OpenCodeAgent
             ],
             check=True,
         )
+
+    def test_agent_uses_injected_client_without_an_http_transport(self):
+        client = Mock(spec=OpenCodeClient)
+        client.create_session.return_value = "ses_example"
+        client.send_message.return_value = "這幾天沒有資料。"
+
+        agent = OpenCodeAgent(client=client)
+
+        self.assertEqual(agent.generate(_RESULT, _QUESTION), "這幾天沒有資料。")
+        self.assertEqual(
+            [operation for operation, _, _ in client.mock_calls],
+            ["create_session", "send_message", "delete_session"],
+        )
+        client.delete_session.assert_called_once_with("ses_example")
 
     def test_sends_six_answer_types_and_preserves_all_result_statuses(self):
         answer_cases = (

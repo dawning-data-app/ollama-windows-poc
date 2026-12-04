@@ -1,14 +1,20 @@
 """Call the pinned OpenCode Server API and validate its responses."""
 
+import json
 import re
 
 import httpx
 
 _CLEANUP_TIMEOUT = 5.0
+_REQUEST_FAILURE = "The OpenCode request or JSON response failed."
 
 
 class _OpenCodeClientError(RuntimeError):
-    """OpenCode returned an invalid response or session cleanup failed."""
+    """An OpenCode request, response, or session cleanup failed."""
+
+
+class _OpenCodeRequestTimeout(_OpenCodeClientError):
+    """The OpenCode request timed out."""
 
 
 class OpenCodeClient:
@@ -26,7 +32,14 @@ class OpenCodeClient:
             raise _OpenCodeClientError("OpenCode returned an invalid session ID.")
         return session_id
 
-    def send_message(self, session_id: str, *, agent: str, system: str, text: str) -> str:
+    def send_message(
+        self, session_id: str, *, agent: str, system: str, facts: dict[str, object]
+    ) -> str:
+        try:
+            text = json.dumps(facts, ensure_ascii=False)
+        except (TypeError, ValueError) as exc:
+            raise _OpenCodeClientError(_REQUEST_FAILURE) from exc
+
         reply = self._request_json(
             "POST",
             f"/session/{session_id}/message",
@@ -46,15 +59,20 @@ class OpenCodeClient:
         self._end_session("DELETE", f"/session/{session_id}", "delete")
 
     def _request_json(self, method: str, path: str, **kwargs) -> object:
-        response = self._client.request(method, path, follow_redirects=False, **kwargs)
-        response.raise_for_status()
-        return response.json()
+        try:
+            response = self._client.request(method, path, follow_redirects=False, **kwargs)
+            response.raise_for_status()
+            return response.json()
+        except httpx.TimeoutException as exc:
+            raise _OpenCodeRequestTimeout("The OpenCode request timed out.") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise _OpenCodeClientError(_REQUEST_FAILURE) from exc
 
     def _end_session(self, method: str, path: str, action: str) -> None:
         try:
             ended = self._request_json(method, path, timeout=_CLEANUP_TIMEOUT)
-        except (httpx.HTTPError, ValueError) as exc:
-            raise _OpenCodeClientError(f"OpenCode failed to {action} the session.") from exc
+        except _OpenCodeClientError as exc:
+            raise _OpenCodeClientError(f"OpenCode failed to {action} the session.") from exc.__cause__
         if ended is not True:
             raise _OpenCodeClientError(f"OpenCode did not confirm {action} of the session.")
 

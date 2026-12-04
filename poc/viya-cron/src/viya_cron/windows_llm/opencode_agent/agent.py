@@ -1,14 +1,11 @@
 """Turn a Viya Cron result into a cleaned-up OpenCode answer."""
 
-import json
 from dataclasses import asdict
-
-import httpx
 
 from viya_cron.windows_llm.agent import Agent, AgentContext, SystemPrompt
 from viya_cron.windows_llm.answer_pipeline import AnswerResult
 
-from .client import OpenCodeClient, _OpenCodeClientError
+from .client import OpenCodeClient, _OpenCodeClientError, _OpenCodeRequestTimeout
 
 _AGENT_NAME = "viya-cron-answer"
 _SYSTEM_PROMPT = SystemPrompt(
@@ -25,8 +22,8 @@ class AgentGenerationError(RuntimeError):
 
 
 class OpenCodeAgent(Agent):
-    def __init__(self, *, client: httpx.Client, model: str) -> None:
-        self._client = OpenCodeClient(client=client, model=model)
+    def __init__(self, *, client: OpenCodeClient) -> None:
+        self._client = client
 
     def generate(self, result: AnswerResult, context: AgentContext) -> str:
         session_id = None
@@ -48,22 +45,16 @@ class OpenCodeAgent(Agent):
                 session_id,
                 agent=_AGENT_NAME,
                 system=_SYSTEM_PROMPT.text,
-                text=json.dumps(facts, ensure_ascii=False),
+                facts=facts,
             )
         except _OpenCodeClientError as exc:
             failure = AgentGenerationError(str(exc))
+            if session_id is not None and isinstance(exc, _OpenCodeRequestTimeout):
+                try:
+                    self._client.abort_session(session_id)
+                except _OpenCodeClientError as abort_error:
+                    failure.add_note(str(abort_error))
             raise failure from exc.__cause__
-        except (httpx.HTTPError, ValueError) as exc:
-            if isinstance(exc, httpx.TimeoutException):
-                failure = AgentGenerationError("The OpenCode request timed out.")
-                if session_id is not None:
-                    try:
-                        self._client.abort_session(session_id)
-                    except _OpenCodeClientError as abort_error:
-                        failure.add_note(str(abort_error))
-            else:
-                failure = AgentGenerationError("The OpenCode request or JSON response failed.")
-            raise failure from exc
         finally:
             if session_id is not None:
                 try:
