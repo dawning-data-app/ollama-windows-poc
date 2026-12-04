@@ -50,3 +50,5 @@ PR #19 已將 Q2–Q6 Handler、`AnswerPipeline` 接線與核准單表的唯讀 
 PR #21 已將 Windows 唯讀 MCP 的啟動入口搬至 `viya_cron.windows_llm.presentation.mcp_server`。合併提交 `a30ab04` 的新入口 `--help` 與 112 項離線測試全數通過，標記為 `viya-cron-windows-mcp-entrypoint-v0.1.0`。 [入口搬遷驗證摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-mcp-啟動入口搬遷) · [PR #21](https://github.com/dawning-data-app/ollama-windows-poc/pull/21)
 
 PR #22 已將 Viya Cron 的 Python `Agent` 與 `OpenCodeAgent` 合併至 `main`。本機 OpenCode 與 Ollama 通過合成 Q1、Q5、Q6 的繁中作答和 session 清理驗收。合併提交 `0a2a6fd` 的 118 項鎖定環境離線測試全數通過，標記為 `viya-cron-opencode-agent-v0.1.0`。 [OpenCode Agent 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-agent-繁中作答) · [PR #22](https://github.com/dawning-data-app/ollama-windows-poc/pull/22)
+
+PR #24 已將 Windows LLM 的 `ContextBudget` 合併至 `main`。它依呼叫端提供的模型視窗與五項 token 扣抵計算可再加入的 context 額度。合併提交 `82d38c2` 的 121 項離線測試全數通過，標記為 `viya-cron-context-budget-v0.1.0`。 [ContextBudget 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-contextbudget) · [PR #24](https://github.com/dawning-data-app/ollama-windows-poc/pull/24)

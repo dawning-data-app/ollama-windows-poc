@@ -199,6 +199,19 @@ OpenCode 實機作答證據取自功能提交 `c53039a`。Windows 與正式 CAS 
 
 PR #22 於 2026-12-04 13:36:58（UTC+8）合併至 `main` 並關閉，合併提交為 `0a2a6fd`，驗收 tag 為 `viya-cron-opencode-agent-v0.1.0`。 [PR #22](https://github.com/dawning-data-app/ollama-windows-poc/pull/22)
 
+## SAS Viya Cron Windows LLM ContextBudget
+
+`ContextBudget` 保存呼叫端提供的六個非負整數。`available_tokens` 從模型視窗扣除系統提示、題文、保留輸出、執行期開銷與安全邊際，結果最低為 `0`。用完或超出視窗都表示已無額度可加入 context。Token 計數與 Policy 接線留待後續。 [預算物件](../poc/viya-cron/src/viya_cron/windows_llm/token_capacity/context_budget.py)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 預算物件契約 | 通過。3 項離線測試涵蓋指定路徑匯入、欄位不可重新指派、五項扣抵、恰好用完、超額與全零。扣抵總額為 `681` 時，視窗 `1024`、`681`、`680` 分別回傳 `343`、`0`、`0`。 [測試程式](../poc/viya-cron/tests/test_context_budget.py) |
+| 離線回歸 | 通過。功能提交 `5b26006` 與合併提交 `82d38c2` 各通過 121 項鎖定環境測試。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。
+
+PR #24 於 2026-12-04 14:08:49（UTC+8）合併至 `main` 並關閉，合併提交為 `82d38c2`，驗收 tag 為 `viya-cron-context-budget-v0.1.0`。 [PR #24](https://github.com/dawning-data-app/ollama-windows-poc/pull/24)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
