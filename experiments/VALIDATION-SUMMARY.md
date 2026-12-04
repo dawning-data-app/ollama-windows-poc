@@ -347,6 +347,21 @@ PR #30 於 2026-12-04 17:01:04（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #31 於 2026-12-04 17:38:39（UTC+8）合併至 `main` 並關閉，合併提交為 `b1b56b2`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.3.1`。 [PR #31](https://github.com/dawning-data-app/ollama-windows-poc/pull/31) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-windows-llm-http-api-v0.3.1)
 
+## SAS Viya Cron OpenCode ContextBuilder
+
+`ContextBuilder[PartT]` 接收 `str | ArtifactRef`。呼叫端以 `rows_json` 計數，將原始 `MatchRows` 和容量判定交給 Strategy。容量足夠時，`OpenCodeContextBuilder` 保留同一份字串作為 text part 的 `text`。容量不足時，Builder 將既有暫存檔引用組成 file part。 [工作契約與呼叫範例](../poc/viya-cron/README.md#opencode-contextbuilder-的-python-implementation-工作契約) · [Builder 原始碼](../poc/viya-cron/src/viya_cron/windows_llm/opencode_agent/context_builder.py)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| Text part 與容量判定 | 通過。以可記錄的 Tokenizer 替身及實際 Policy、Strategy 核對計數輸入與 text part 來自同一份字串，涵蓋繁中、空白、換行與 JSON 跳脫。 [Builder 測試](../poc/viya-cron/tests/test_context_builder.py) |
+| File part 與暫存檔生命週期 | 通過。核對 `type`、`mime`、`filename`、`url`，含繁中及空白路徑的 `file://` URI，並驗證 JSONL 在 `prepare()` 範圍內可讀，正常及例外退出時均清理。 |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `c49b1cf` 與合併提交 `a40d5f3` 各通過 174 項離線測試。合併提交的 `uv lock --offline --check` 也通過。 |
+| Codex Code Review | 已審查 PR 最終提交 `c49b1cf`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/32#issuecomment-7407818038) |
+
+合併驗收使用 macOS、CPython `3.12.12` 和合成資料。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。此次驗收止於 Builder 的 part，Agent 組裝、Client 傳送及 OpenCode 實機讀檔留待後續。
+
+PR #32 於 2026-12-04 17:47:37（UTC+8）合併至 `main` 並關閉，合併提交為 `a40d5f3`，驗收 tag 為 `viya-cron-context-builder-v0.1.0`。 [PR #32](https://github.com/dawning-data-app/ollama-windows-poc/pull/32) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-context-builder-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
