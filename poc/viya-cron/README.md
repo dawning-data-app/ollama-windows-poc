@@ -271,7 +271,7 @@ Python 呼叫須使用同一個 `ollama/<model>`。
 ### 從 Pipeline 生成繁中回答
 
 從同一 uv 專案用 `PYTHONPATH=src uv run --locked python` 執行下列範例。傳入前節組好的
-`AnswerPipeline` 和指定題號。呼叫端建立並關閉 `httpx.Client`。120 秒是 HTTPX 請求逾時。
+`AnswerPipeline` 和指定題號。呼叫端建立並關閉 `httpx.Client`，組裝 `OpenCodeClient` 後注入 Agent。120 秒是 HTTPX 請求逾時。
 
 ```python
 import httpx
@@ -280,6 +280,7 @@ from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.windows_llm.agent import Agent, AgentContext
 from viya_cron.windows_llm.answer_pipeline import AnswerPipeline, AnswerResult
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
+from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 
 
 def generate_answer(pipeline: AnswerPipeline, question_id: str) -> tuple[AnswerResult, str]:
@@ -287,14 +288,15 @@ def generate_answer(pipeline: AnswerPipeline, question_id: str) -> tuple[AnswerR
     result = pipeline.run(question.question_id)
     with httpx.Client(
         base_url="http://127.0.0.1:4096", timeout=120.0, trust_env=False
-    ) as client:
-        agent: Agent = OpenCodeAgent(client=client, model="ollama/qwen3.5:9b")
+    ) as http_client:
+        client = OpenCodeClient(client=http_client, model="ollama/qwen3.5:9b")
+        agent: Agent = OpenCodeAgent(client=client)
         return result, agent.generate(result, AgentContext(question.text))
 ```
 
-每次生成使用新 session。生成逾時時，Agent 嘗試中止本次 session，再刪除它。取得 session ID 的
-其他路徑也會嘗試刪除。中止與刪除的請求逾時各為 5 秒。生成失敗以 `AgentGenerationError`
-回報，若同時發生清理失敗，保留原始錯誤。只有清理失敗時，回報清理錯誤。
+每次 `OpenCodeClient.answer_once()` 使用新 session。作答逾時時，Client 先嘗試中止，再刪除本次
+session。只有取得有效 session ID 才執行清理，中止與刪除的請求逾時各為 5 秒。回答要等刪除確認後才
+會回傳。Agent 組裝作答資料並將 Client 錯誤轉譯為 `AgentGenerationError`，保留原始原因與清理註記。
 
 ### OpenCode Agent 的 `python-implementation` 工作契約
 
@@ -317,6 +319,25 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 實機驗收記錄 OpenCode 版本、Ollama 模型與輸出。Q1 核對廠商、活動類型及租期。Q5 核對
 未見租用紀錄的區間、天數及可租性未知。Q6 核對涵蓋期間及超出期間的租用紀錄與可租性皆未知。
+
+### OpenCode Agent 套件重構的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 將 OpenCode Agent 搬入同名套件，由呼叫端直接注入 `OpenCodeClient`。Client 透過 `answer_once()` 管理單次作答的 session、HTTP 和 JSON。Agent 組裝作答資料並轉譯公開錯誤。 |
+| `Out-Of-Scope` | `MatchRows` 輸入預算、Viya HTTPS、排程、CAS、MCP、Writer、部署及 OpenCode 升級。 |
+| `ReadOnly` | 既有 `Agent` Protocol、`AgentContext`、`SystemPrompt`、`AnswerPipeline`、Q1–Q6 handler 與題庫、OpenCode 設定、`pyproject.toml`、`uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/opencode_agent/__init__.py`、`src/viya_cron/windows_llm/opencode_agent/agent.py`、`src/viya_cron/windows_llm/opencode_agent/client.py`。 |
+| `Deleted` | `src/viya_cron/windows_llm/opencode_agent.py`。 |
+| `Modify` | 本頁及 `tests/test_opencode_agent.py`。 |
+| `Goal` | 透過既有公開介面取得已確認清理 session 的繁中回答，或收到既有的生成或清理錯誤。 |
+| `Non-Goal` | 共用 session 的多次訊息、通用 OpenCode SDK、其他模型後端、提示詞改版與資料遷移。 |
+| `TestCase` | 以全新 Python 程序驗證舊匯入，用 client 替身驗證直接注入，透過 HTTPX MockTransport 核對 Q1–Q6、回應驗證、清理順序及生成與刪除同時失敗的錯誤優先順序。執行 Viya Cron 完整離線回歸。 |
+
+呼叫端仍從 `viya_cron.windows_llm.opencode_agent` 匯入 `OpenCodeAgent` 與
+`AgentGenerationError`。這兩個類別的 `__module__` 改為
+`viya_cron.windows_llm.opencode_agent.agent`。原本傳給 Agent 的 HTTPX client 和模型參數改在
+建立 `OpenCodeClient` 時傳入，再用 `OpenCodeAgent(client=client)` 注入。
 
 ### Token 容量 Policy 的 `python-implementation` 工作契約
 

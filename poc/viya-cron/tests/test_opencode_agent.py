@@ -1,5 +1,8 @@
 import json
+import subprocess
+import sys
 import unittest
+from unittest.mock import Mock
 
 import httpx
 
@@ -22,6 +25,7 @@ from viya_cron.windows_llm.answer_pipeline import (
     UncoveredRange,
 )
 from viya_cron.windows_llm.opencode_agent import AgentGenerationError, OpenCodeAgent
+from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 
 _SESSION = "/session/ses_example"
 _QUESTION = AgentContext("請問這幾天有租用紀錄嗎？")
@@ -67,11 +71,44 @@ class OpenCodeAgentTests(unittest.TestCase):
             transport=httpx.MockTransport(respond),
         )
         self.addCleanup(client.close)
-        agent: Agent = OpenCodeAgent(client=client, model="ollama/qwen-test")
+        opencode = OpenCodeClient(client=client, model="ollama/qwen-test")
+        agent: Agent = OpenCodeAgent(client=opencode)
         return agent, client, requests
 
     def assert_calls(self, requests, expected):
         self.assertEqual([(r.method, r.url.path) for r in requests], expected)
+
+    def test_legacy_imports_resolve_to_the_agent_definitions(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """from viya_cron.windows_llm.opencode_agent import AgentGenerationError, OpenCodeAgent
+from viya_cron.windows_llm.opencode_agent import agent
+
+assert AgentGenerationError is agent.AgentGenerationError
+assert OpenCodeAgent is agent.OpenCodeAgent
+""",
+            ],
+            check=True,
+        )
+
+    def test_agent_passes_facts_to_injected_client_in_one_call(self):
+        client = Mock(spec=OpenCodeClient)
+        client.answer_once.return_value = "這幾天沒有資料。"
+
+        agent = OpenCodeAgent(client=client)
+
+        self.assertEqual(agent.generate(_RESULT, _QUESTION), "這幾天沒有資料。")
+        client.answer_once.assert_called_once()
+        facts = client.answer_once.call_args.kwargs["facts"]
+        self.assertEqual(facts, {
+            "question_text": _QUESTION.question_text,
+            "question_id": _RESULT.question_id,
+            "status": _RESULT.status.value,
+            "answer": None,
+            "reason": None,
+        })
 
     def test_sends_six_answer_types_and_preserves_all_result_statuses(self):
         answer_cases = (
@@ -157,6 +194,16 @@ class OpenCodeAgentTests(unittest.TestCase):
                 self.assert_calls(requests, [("POST", "/session")])
                 self.assertFalse(client.is_closed)
 
+    def test_creation_timeout_keeps_cause_without_cleaning_an_unknown_session(self):
+        def time_out(request):
+            raise httpx.ReadTimeout("session creation still running", request=request)
+
+        agent, _, requests = self.make_agent(create=time_out)
+        with self.assertRaisesRegex(AgentGenerationError, "timed out") as raised:
+            agent.generate(_RESULT, _QUESTION)
+        self.assertIsInstance(raised.exception.__cause__, httpx.ReadTimeout)
+        self.assert_calls(requests, [("POST", "/session")])
+
     def test_invalid_answer_is_not_returned_and_session_is_deleted(self):
         responses = [
             httpx.Response(500),
@@ -199,9 +246,24 @@ class OpenCodeAgentTests(unittest.TestCase):
                 self.assert_calls(requests, _SUCCESS[:-1] + [("POST", f"{_SESSION}/abort"), _SUCCESS[-1]])
                 self.assertEqual([r.extensions["timeout"]["read"] for r in requests], [120, 120, 5, 5])
                 if not cleanup_ok:
-                    self.assertEqual(len(raised.exception.__notes__), 2)
+                    self.assertEqual(raised.exception.__notes__, [
+                        "OpenCode did not confirm abort of the session.",
+                        "OpenCode did not confirm delete of the session.",
+                    ])
                 self.assertFalse(client.is_closed)
                 self.assertTrue(client.get("/check").json() is cleanup_ok)
+
+    def test_generation_error_keeps_its_cause_when_deletion_also_fails(self):
+        agent, _, requests = self.make_agent(
+            message=lambda _: httpx.Response(500),
+            end=lambda _: httpx.Response(503),
+        )
+        with self.assertRaisesRegex(AgentGenerationError, "request or JSON response failed") as raised:
+            agent.generate(_RESULT, _QUESTION)
+        self.assertIsInstance(raised.exception.__cause__, httpx.HTTPStatusError)
+        self.assertEqual(raised.exception.__cause__.response.status_code, 500)
+        self.assertEqual(raised.exception.__notes__, ["OpenCode failed to delete the session."])
+        self.assert_calls(requests, _SUCCESS)
 
     def test_successful_answer_with_failed_cleanup_surfaces_cleanup_error(self):
         agent, client, requests = self.make_agent(end=lambda _: httpx.Response(200, json=False))
