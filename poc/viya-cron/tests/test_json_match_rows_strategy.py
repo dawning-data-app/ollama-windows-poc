@@ -11,6 +11,7 @@ from pandas import DataFrame, Series, Timestamp
 
 from viya_cron.windows_llm.artifact_store import ArtifactRef
 from viya_cron.windows_llm.match_rows_json import MatchRowsJsonEncoder
+from viya_cron.windows_llm.token_capacity.policy import TokenCapacityDecision, TokenCapacityPolicy
 from viya_cron.windows_llm.token_capacity.strategy import JsonMatchRowsStrategy
 from viya_cron.windows_llm.tokenizer.protocols import Tokenizer
 
@@ -66,57 +67,53 @@ class MatchRowsJsonEncoderTests(TestCase):
 class JsonMatchRowsStrategyTests(TestCase):
     def setUp(self) -> None:
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.tokenizer = Mock(spec=Tokenizer)
-        self.tokenizer.count_tokens.return_value = 8
-        self.strategy = JsonMatchRowsStrategy(self.tokenizer, self.directory)
+        self.strategy = JsonMatchRowsStrategy(self.directory)
         self.rows = DataFrame({"活動": ["首場\n演出", "第二場"]})
+        self.text = MatchRowsJsonEncoder.encode(self.rows)
+        self.row_count = len(self.rows.index)
 
-    def test_counts_one_encoded_string_at_each_budget_boundary(self) -> None:
-        for budget in (9, 8, 7):
+    def test_caller_passes_one_encoded_string_and_external_decision(self) -> None:
+        for budget, expected in (
+            (9, TokenCapacityDecision.FITS),
+            (8, TokenCapacityDecision.FITS),
+            (7, TokenCapacityDecision.DOES_NOT_FIT),
+        ):
             with self.subTest(budget=budget):
-                self.tokenizer.reset_mock()
-                encoded = MatchRowsJsonEncoder.encode(self.rows)
-                with patch.object(MatchRowsJsonEncoder, "encode", return_value=encoded) as encode:
-                    with self.strategy.prepare(self.rows, remaining_tokens=budget) as result:
+                tokenizer = Mock(spec=Tokenizer)
+                tokenizer.count_tokens.return_value = 8
+                with patch.object(
+                    MatchRowsJsonEncoder, "encode", wraps=MatchRowsJsonEncoder.encode
+                ) as encode:
+                    text = MatchRowsJsonEncoder.encode(self.rows)
+                    decision = TokenCapacityPolicy.evaluate(
+                        remaining_tokens=budget, required_tokens=tokenizer.count_tokens(text)
+                    )
+                    self.assertIs(decision, expected)
+                    with self.strategy.prepare(text, row_count=self.row_count, decision=decision) as result:
                         encode.assert_called_once_with(self.rows)
-                        self.tokenizer.count_tokens.assert_called_once_with(encoded)
-                        counted = self.tokenizer.count_tokens.call_args.args[0]
-                        self.assertIs(counted, encoded)
-                        if budget >= 8:
+                        tokenizer.count_tokens.assert_called_once_with(text)
+                        counted = tokenizer.count_tokens.call_args.args[0]
+                        self.assertIs(counted, text)
+                        if expected is TokenCapacityDecision.FITS:
                             self.assertIs(result, counted)
                             self.assertEqual(list(self.directory.iterdir()), [])
                         else:
                             self.assertIsInstance(result, ArtifactRef)
                             self.assertTrue(result.path.is_absolute())
                             self.assertEqual(result.path.suffix, ".json")
-                            self.assertEqual(result.row_count, 2)
+                            self.assertEqual(result.row_count, self.row_count)
                             self.assertEqual(result.path.read_bytes(), counted.encode("utf-8"))
                 self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_overflow_preserves_empty_batch_and_row_count(self) -> None:
-        with self.strategy.prepare(DataFrame(), remaining_tokens=0) as result:
+        with self.strategy.prepare("[]", row_count=0, decision=TokenCapacityDecision.DOES_NOT_FIT) as result:
             self.assertEqual(result.path.read_bytes(), b"[]")
             self.assertEqual(result.row_count, 0)
 
-    def test_encoding_failure_never_counts_or_creates_a_file(self) -> None:
-        rows = DataFrame([[1, 2]], columns=["event", "event"])
-        with self.assertRaisesRegex(ValueError, "unique strings"):
-            with self.strategy.prepare(rows, remaining_tokens=0):
-                self.fail("Invalid rows produced a result.")
-        self.tokenizer.count_tokens.assert_not_called()
-        self.assertEqual(list(self.directory.iterdir()), [])
-
-    def test_tokenizer_failure_never_creates_a_file(self) -> None:
-        self.tokenizer.count_tokens.side_effect = RuntimeError("counting failed")
-        with self.assertRaisesRegex(RuntimeError, "counting failed"):
-            with self.strategy.prepare(self.rows, remaining_tokens=0):
-                self.fail("A failed token count produced a result.")
-        self.assertEqual(list(self.directory.iterdir()), [])
-
-    def test_invalid_capacity_never_creates_a_file(self) -> None:
-        with self.assertRaisesRegex(ValueError, "remaining_tokens must be nonnegative"):
-            with self.strategy.prepare(self.rows, remaining_tokens=-1):
-                self.fail("An invalid capacity produced a result.")
+    def test_invalid_decision_never_creates_a_file(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Expected a token capacity decision"):
+            with self.strategy.prepare(self.text, row_count=self.row_count, decision="fits"):
+                self.fail("An invalid decision produced a result.")
         self.assertEqual(list(self.directory.iterdir()), [])
 
     def test_closes_the_writer_before_yielding(self) -> None:
@@ -124,14 +121,21 @@ class JsonMatchRowsStrategyTests(TestCase):
         self.addCleanup(file.close)
 
         with patch("viya_cron.windows_llm.artifact_store.json.NamedTemporaryFile", return_value=file):
-            with self.strategy.prepare(self.rows, remaining_tokens=0) as result:
+            with self.strategy.prepare(
+                self.text, row_count=self.row_count, decision=TokenCapacityDecision.DOES_NOT_FIT
+            ) as result:
                 self.assertTrue(file.closed)
                 self.assertTrue(result.path.exists())
         self.assertFalse(result.path.exists())
 
     def test_overlapping_scopes_have_separate_files(self) -> None:
-        with self.strategy.prepare(self.rows, remaining_tokens=0) as first:
-            with self.strategy.prepare(DataFrame({"活動": ["另一場"]}), remaining_tokens=0) as second:
+        with self.strategy.prepare(
+            self.text, row_count=self.row_count, decision=TokenCapacityDecision.DOES_NOT_FIT
+        ) as first:
+            second_text = MatchRowsJsonEncoder.encode(DataFrame({"活動": ["另一場"]}))
+            with self.strategy.prepare(
+                second_text, row_count=1, decision=TokenCapacityDecision.DOES_NOT_FIT
+            ) as second:
                 self.assertNotEqual(first.path, second.path)
                 self.assertEqual(json.loads(second.path.read_bytes()), [{"活動": "另一場"}])
             self.assertFalse(second.path.exists())
@@ -141,7 +145,9 @@ class JsonMatchRowsStrategyTests(TestCase):
     def test_consumer_failure_removes_the_file(self) -> None:
         failure = RuntimeError("reader failed")
         with self.assertRaises(RuntimeError) as raised:
-            with self.strategy.prepare(self.rows, remaining_tokens=0) as result:
+            with self.strategy.prepare(
+                self.text, row_count=self.row_count, decision=TokenCapacityDecision.DOES_NOT_FIT
+            ) as result:
                 raise failure
         self.assertIs(raised.exception, failure)
         self.assertFalse(result.path.exists())
@@ -170,7 +176,9 @@ class JsonMatchRowsStrategyTests(TestCase):
                 expected = "close failed" if operation == "close" else "disk full"
                 with patch("viya_cron.windows_llm.artifact_store.json.NamedTemporaryFile", return_value=file):
                     with self.assertRaisesRegex(OSError, expected) as raised:
-                        with self.strategy.prepare(self.rows, remaining_tokens=0):
+                        with self.strategy.prepare(
+                            self.text, row_count=self.row_count, decision=TokenCapacityDecision.DOES_NOT_FIT
+                        ):
                             self.fail("An incomplete artifact produced a reference.")
                 if operation == "both":
                     self.assertEqual(raised.exception.__notes__, ["Could not close the JSON artifact: close failed"])
@@ -179,14 +187,18 @@ class JsonMatchRowsStrategyTests(TestCase):
     def test_reports_a_standalone_cleanup_failure(self) -> None:
         with patch.object(Path, "unlink", side_effect=PermissionError("file in use")):
             with self.assertRaisesRegex(PermissionError, "file in use"):
-                with self.strategy.prepare(self.rows, remaining_tokens=0):
+                with self.strategy.prepare(
+                    self.text, row_count=self.row_count, decision=TokenCapacityDecision.DOES_NOT_FIT
+                ):
                     pass
 
     def test_preserves_consumer_failure_if_cleanup_also_fails(self) -> None:
         failure = RuntimeError("reader failed")
         with patch.object(Path, "unlink", side_effect=PermissionError("file in use")):
             with self.assertRaises(RuntimeError) as raised:
-                with self.strategy.prepare(self.rows, remaining_tokens=0):
+                with self.strategy.prepare(
+                    self.text, row_count=self.row_count, decision=TokenCapacityDecision.DOES_NOT_FIT
+                ):
                     raise failure
         self.assertIs(raised.exception, failure)
         self.assertEqual(failure.__notes__, ["Could not delete the JSON artifact: file in use"])
@@ -195,11 +207,13 @@ class JsonMatchRowsStrategyTests(TestCase):
 class JsonMatchRowsAsyncCallerTests(IsolatedAsyncioTestCase):
     async def test_reads_inside_scope_after_awaiting(self) -> None:
         directory = Path(self.enterContext(TemporaryDirectory()))
-        tokenizer = Mock(spec=Tokenizer)
-        tokenizer.count_tokens.return_value = 1
-        strategy = JsonMatchRowsStrategy(tokenizer, directory)
+        strategy = JsonMatchRowsStrategy(directory)
+        rows = DataFrame({"活動": ["首演"]})
+        text = MatchRowsJsonEncoder.encode(rows)
 
-        with strategy.prepare(DataFrame({"活動": ["首演"]}), remaining_tokens=0) as result:
+        with strategy.prepare(
+            text, row_count=len(rows.index), decision=TokenCapacityDecision.DOES_NOT_FIT
+        ) as result:
             await asyncio.sleep(0)
             with result.path.open(encoding="utf-8") as file:
                 self.assertEqual(json.load(file), [{"活動": "首演"}])

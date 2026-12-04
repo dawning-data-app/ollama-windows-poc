@@ -6,11 +6,9 @@ from pathlib import Path
 
 from viya_cron.windows_llm.artifact_store import ArtifactRef, ArtifactStore
 from viya_cron.windows_llm.artifact_store.json import materialize_json
-from viya_cron.windows_llm.match_rows_json import MatchRowsJsonEncoder
 from viya_cron.windows_llm.searcher import MatchRows
-from viya_cron.windows_llm.tokenizer.protocols import Tokenizer
 
-from .policy import TokenCapacityDecision, TokenCapacityPolicy
+from .policy import TokenCapacityDecision
 
 
 class MatchRowsStrategy:
@@ -32,23 +30,18 @@ class MatchRowsStrategy:
 
 
 class JsonMatchRowsStrategy:
-    def __init__(self, tokenizer: Tokenizer, directory: Path) -> None:
-        self._tokenizer = tokenizer
+    def __init__(self, directory: Path) -> None:
         self._directory = directory.absolute()
 
     @contextmanager
     def prepare(
-        self, rows: MatchRows, *, remaining_tokens: int
+        self, text: str, *, row_count: int, decision: TokenCapacityDecision
     ) -> Iterator[str | ArtifactRef]:
-        """Keep the exact counted text or its temporary file available in scope."""
-        row_count = len(rows.index)
-        text = MatchRowsJsonEncoder.encode(rows)
-        decision = TokenCapacityPolicy.evaluate(
-            remaining_tokens=remaining_tokens,
-            required_tokens=self._tokenizer.count_tokens(text),
-        )
+        """Deliver prepared JSON according to the caller's capacity decision."""
         if decision is TokenCapacityDecision.FITS:
             yield text
-        else:
+        elif decision is TokenCapacityDecision.DOES_NOT_FIT:
             with materialize_json(self._directory, text, row_count) as reference:
                 yield reference
+        else:
+            raise ValueError("Expected a token capacity decision.")
