@@ -226,6 +226,20 @@ PR #24 於 2026-12-04 14:08:49（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #20 於 2026-12-04 14:16:22（UTC+8）合併至 `main` 並關閉，合併提交為 `9135dc0`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.1.0`。 [PR #20](https://github.com/dawning-data-app/ollama-windows-poc/pull/20)
 
+## SAS Viya Cron Windows LLM Token 容量判定
+
+`TokenCapacityPolicy.evaluate` 比較呼叫端依同一模型與計算基準提供的剩餘與所需 token 數。剩餘量達到需求時回傳 `TokenCapacityDecision.FITS`，容量不足時回傳 `DOES_NOT_FIT`。容量 Enum 供後續 Strategy 接線。 [Policy 原始碼](../poc/viya-cron/src/viya_cron/windows_llm/token_capacity/policy.py)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 容量與輸入契約 | 通過。合併提交的 4 項 Policy 單元測試涵蓋高於、低於、恰好等於需求、零值、Enum 值，以及兩個參數各自的無效型別和負值。無效型別引發 `TypeError`，負整數引發 `ValueError`。 [測試程式](../poc/viya-cron/tests/test_token_capacity.py) |
+| 離線回歸 | 通過。功能提交 `ef4c978` 的 122 項與合併提交 `3c70bdf` 的 133 項鎖定環境測試全數通過。 |
+| Codex Code Review | 已審查功能提交 `ef4c978`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/23#issuecomment-7403134465) |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。
+
+PR #23 於 2026-12-04 14:19:35（UTC+8）合併至 `main` 並關閉，合併提交為 `3c70bdf`，驗收 tag 為 `viya-cron-token-capacity-v0.1.0`。 [PR #23](https://github.com/dawning-data-app/ollama-windows-poc/pull/23)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
