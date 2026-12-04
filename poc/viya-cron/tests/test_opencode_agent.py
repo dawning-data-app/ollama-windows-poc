@@ -1,10 +1,13 @@
+import asyncio
+import inspect
 import json
 import subprocess
 import sys
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
+from anyio import CancelScope
 
 from viya_cron.windows_llm.agent import Agent, AgentContext
 from viya_cron.windows_llm.answer_pipeline import (
@@ -52,25 +55,29 @@ def assistant_reply(**changes):
     return reply
 
 
-class OpenCodeAgentTests(unittest.TestCase):
+class OpenCodeAgentTests(unittest.IsolatedAsyncioTestCase):
     def make_agent(self, *, create=None, message=None, end=None):
         requests = []
 
-        def respond(request):
+        async def respond(request):
             requests.append(request)
             path = request.url.path
             if path == "/session":
-                return create(request) if create else httpx.Response(200, json={"id": "ses_example"})
-            if path.endswith("/message"):
-                return message(request) if message else httpx.Response(200, json=assistant_reply())
-            return end(request) if end else httpx.Response(200, json=True)
+                response = create(request) if create else httpx.Response(200, json={"id": "ses_example"})
+            elif path.endswith("/message"):
+                response = message(request) if message else httpx.Response(200, json=assistant_reply())
+            else:
+                response = end(request) if end else httpx.Response(200, json=True)
+            if inspect.isawaitable(response):
+                return await response
+            return response
 
-        client = httpx.Client(
+        client = httpx.AsyncClient(
             base_url="http://127.0.0.1:4096",
             timeout=120.0,
             transport=httpx.MockTransport(respond),
         )
-        self.addCleanup(client.close)
+        self.addAsyncCleanup(client.aclose)
         opencode = OpenCodeClient(client=client, model="ollama/qwen-test")
         agent: Agent = OpenCodeAgent(client=opencode)
         return agent, client, requests
@@ -93,15 +100,15 @@ assert OpenCodeAgent is agent.OpenCodeAgent
             check=True,
         )
 
-    def test_agent_passes_facts_to_injected_client_in_one_call(self):
+    async def test_agent_passes_facts_to_injected_client_in_one_call(self):
         client = Mock(spec=OpenCodeClient)
         client.answer_once.return_value = "這幾天沒有資料。"
 
         agent = OpenCodeAgent(client=client)
 
-        self.assertEqual(agent.generate(_RESULT, _QUESTION), "這幾天沒有資料。")
-        client.answer_once.assert_called_once()
-        facts = client.answer_once.call_args.kwargs["facts"]
+        self.assertEqual(await agent.generate(_RESULT, _QUESTION), "這幾天沒有資料。")
+        client.answer_once.assert_awaited_once()
+        facts = client.answer_once.await_args.kwargs["facts"]
         self.assertEqual(facts, {
             "question_text": _QUESTION.question_text,
             "question_id": _RESULT.question_id,
@@ -110,7 +117,7 @@ assert OpenCodeAgent is agent.OpenCodeAgent
             "reason": None,
         })
 
-    def test_sends_six_answer_types_and_preserves_all_result_statuses(self):
+    async def test_sends_six_answer_types_and_preserves_all_result_statuses(self):
         answer_cases = (
             ("Q1", RentalAnswer("合成廠商", "演出", "2026-01-05", "2026-01-11"), "vendor"),
             ("Q2", SegmentedRentalAnswer(
@@ -132,7 +139,7 @@ assert OpenCodeAgent is agent.OpenCodeAgent
                     reason, AnswerEvidence(("row-1",)),
                 )
                 agent, client, requests = self.make_agent()
-                self.assertEqual(agent.generate(result, _QUESTION), "這幾天沒有資料。\n可租性仍待確認。")
+                self.assertEqual(await agent.generate(result, _QUESTION), "這幾天沒有資料。\n可租性仍待確認。")
                 self.assert_calls(requests, _SUCCESS)
                 body = json.loads(requests[1].content)
                 self.assertIn("繁體中文", body["system"])
@@ -156,13 +163,13 @@ assert OpenCodeAgent is agent.OpenCodeAgent
         ):
             with self.subTest(status=status):
                 agent, _, requests = self.make_agent()
-                agent.generate(AnswerResult("Q1", status, reason=reason), _QUESTION)
+                await agent.generate(AnswerResult("Q1", status, reason=reason), _QUESTION)
                 facts = json.loads(json.loads(requests[1].content)["parts"][0]["text"])
                 self.assertEqual(facts["status"], status.value)
                 self.assertEqual(facts["reason"], reason.value if reason is not None else None)
                 self.assertIsNone(facts["answer"])
 
-    def test_client_can_be_reused_for_a_new_session(self):
+    async def test_client_can_be_reused_for_a_new_session(self):
         sessions = iter(("ses_first", "ses_second"))
         current = None
 
@@ -178,33 +185,55 @@ assert OpenCodeAgent is agent.OpenCodeAgent
 
         agent, client, requests = self.make_agent(create=create, message=message)
         for _ in range(2):
-            agent.generate(_RESULT, _QUESTION)
+            await agent.generate(_RESULT, _QUESTION)
         self.assert_calls(requests, [
             ("POST", "/session"), ("POST", "/session/ses_first/message"), ("DELETE", "/session/ses_first"),
             ("POST", "/session"), ("POST", "/session/ses_second/message"), ("DELETE", "/session/ses_second"),
         ])
         self.assertFalse(client.is_closed)
 
-    def test_creation_failure_does_not_abort_or_delete_an_unknown_session(self):
+    async def test_creation_failure_does_not_abort_or_delete_an_unknown_session(self):
         for response in (httpx.Response(503), httpx.Response(200, json={"id": "../other"})):
             with self.subTest(response=response):
                 agent, client, requests = self.make_agent(create=lambda _: response)
                 with self.assertRaises(AgentGenerationError):
-                    agent.generate(_RESULT, _QUESTION)
+                    await agent.generate(_RESULT, _QUESTION)
                 self.assert_calls(requests, [("POST", "/session")])
                 self.assertFalse(client.is_closed)
 
-    def test_creation_timeout_keeps_cause_without_cleaning_an_unknown_session(self):
+    async def test_creation_timeout_keeps_cause_without_cleaning_an_unknown_session(self):
         def time_out(request):
             raise httpx.ReadTimeout("session creation still running", request=request)
 
         agent, _, requests = self.make_agent(create=time_out)
         with self.assertRaisesRegex(AgentGenerationError, "timed out") as raised:
-            agent.generate(_RESULT, _QUESTION)
+            await agent.generate(_RESULT, _QUESTION)
         self.assertIsInstance(raised.exception.__cause__, httpx.ReadTimeout)
+        self.assertEqual(raised.exception.__notes__, [
+            "OpenCode session cleanup skipped because no valid session ID was received.",
+        ])
         self.assert_calls(requests, [("POST", "/session")])
 
-    def test_invalid_answer_is_not_returned_and_session_is_deleted(self):
+    async def test_cancelled_creation_reports_unknown_session(self):
+        creating = asyncio.Event()
+
+        async def create(_request):
+            creating.set()
+            await asyncio.Event().wait()
+
+        agent, _, requests = self.make_agent(create=create)
+        task = asyncio.create_task(agent.generate(_RESULT, _QUESTION))
+        async with asyncio.timeout(2):
+            await creating.wait()
+            task.cancel("cancelled during creation")
+            with self.assertRaisesRegex(asyncio.CancelledError, "cancelled during creation") as raised:
+                await task
+        self.assertEqual(raised.exception.__notes__, [
+            "OpenCode session cleanup skipped because no valid session ID was received.",
+        ])
+        self.assert_calls(requests, [("POST", "/session")])
+
+    async def test_invalid_answer_is_not_returned_and_session_is_deleted(self):
         responses = [
             httpx.Response(500),
             httpx.Response(307, headers={"Location": "/different"}),
@@ -226,11 +255,11 @@ assert OpenCodeAgent is agent.OpenCodeAgent
             with self.subTest(body=response.content):
                 agent, client, requests = self.make_agent(message=lambda _: response)
                 with self.assertRaises(AgentGenerationError):
-                    agent.generate(_RESULT, _QUESTION)
+                    await agent.generate(_RESULT, _QUESTION)
                 self.assert_calls(requests, _SUCCESS)
                 self.assertFalse(client.is_closed)
 
-    def test_timeout_aborts_then_deletes_and_preserves_timeout_on_cleanup_errors(self):
+    async def test_timeout_aborts_then_deletes_and_preserves_timeout_on_cleanup_errors(self):
         def time_out(request):
             raise httpx.ReadTimeout("model still running", request=request)
 
@@ -241,7 +270,7 @@ assert OpenCodeAgent is agent.OpenCodeAgent
                     end=lambda _: httpx.Response(200, json=cleanup_ok),
                 )
                 with self.assertRaisesRegex(AgentGenerationError, "timed out") as raised:
-                    agent.generate(_RESULT, _QUESTION)
+                    await agent.generate(_RESULT, _QUESTION)
                 self.assertIsInstance(raised.exception.__cause__, httpx.ReadTimeout)
                 self.assert_calls(requests, _SUCCESS[:-1] + [("POST", f"{_SESSION}/abort"), _SUCCESS[-1]])
                 self.assertEqual([r.extensions["timeout"]["read"] for r in requests], [120, 120, 5, 5])
@@ -251,23 +280,114 @@ assert OpenCodeAgent is agent.OpenCodeAgent
                         "OpenCode did not confirm delete of the session.",
                     ])
                 self.assertFalse(client.is_closed)
-                self.assertTrue(client.get("/check").json() is cleanup_ok)
+                self.assertIs((await client.get("/check")).json(), cleanup_ok)
 
-    def test_generation_error_keeps_its_cause_when_deletion_also_fails(self):
+    async def test_generation_error_keeps_its_cause_when_deletion_also_fails(self):
         agent, _, requests = self.make_agent(
             message=lambda _: httpx.Response(500),
             end=lambda _: httpx.Response(503),
         )
         with self.assertRaisesRegex(AgentGenerationError, "request or JSON response failed") as raised:
-            agent.generate(_RESULT, _QUESTION)
+            await agent.generate(_RESULT, _QUESTION)
         self.assertIsInstance(raised.exception.__cause__, httpx.HTTPStatusError)
         self.assertEqual(raised.exception.__cause__.response.status_code, 500)
         self.assertEqual(raised.exception.__notes__, ["OpenCode failed to delete the session."])
         self.assert_calls(requests, _SUCCESS)
 
-    def test_successful_answer_with_failed_cleanup_surfaces_cleanup_error(self):
+    async def test_successful_answer_with_failed_cleanup_surfaces_cleanup_error(self):
         agent, client, requests = self.make_agent(end=lambda _: httpx.Response(200, json=False))
         with self.assertRaisesRegex(AgentGenerationError, "did not confirm delete"):
-            agent.generate(_RESULT, _QUESTION)
+            await agent.generate(_RESULT, _QUESTION)
         self.assert_calls(requests, _SUCCESS)
         self.assertFalse(client.is_closed)
+
+    async def test_repeated_cancellation_waits_for_abort_and_delete(self):
+        generating = asyncio.Event()
+        aborting = asyncio.Event()
+        deleting = asyncio.Event()
+        finish_abort = asyncio.Event()
+        finish_delete = asyncio.Event()
+
+        async def message(_request):
+            generating.set()
+            await asyncio.Event().wait()
+
+        async def end(request):
+            if request.method == "POST":
+                aborting.set()
+                await finish_abort.wait()
+            else:
+                deleting.set()
+                await finish_delete.wait()
+            return httpx.Response(200, json=False)
+
+        agent, client, requests = self.make_agent(message=message, end=end)
+        task = asyncio.create_task(agent.generate(_RESULT, _QUESTION))
+        async with asyncio.timeout(2):
+            await generating.wait()
+            task.cancel("original cancellation")
+            await aborting.wait()
+            task.cancel("cancelled again during abort")
+            await asyncio.sleep(0)
+            self.assertFalse(task.done())
+            finish_abort.set()
+            await deleting.wait()
+            task.cancel("cancelled again during delete")
+            await asyncio.sleep(0)
+            self.assertFalse(task.done())
+            finish_delete.set()
+            with self.assertRaisesRegex(asyncio.CancelledError, "original cancellation") as raised:
+                await task
+
+        self.assert_calls(requests, _SUCCESS[:-1] + [("POST", f"{_SESSION}/abort"), _SUCCESS[-1]])
+        self.assertEqual(raised.exception.__notes__, [
+            "OpenCode did not confirm abort of the session.",
+            "OpenCode did not confirm delete of the session.",
+        ])
+        self.assertFalse(client.is_closed)
+
+    async def test_anyio_cancellation_during_delete_is_delivered_after_cleanup(self):
+        deleting = asyncio.Event()
+        finish_delete = asyncio.Event()
+
+        async def end(_request):
+            deleting.set()
+            await finish_delete.wait()
+            return httpx.Response(200, json=True)
+
+        agent, _, requests = self.make_agent(end=end)
+
+        async def generate():
+            with scope:
+                await agent.generate(_RESULT, _QUESTION)
+                self.fail("The answer must not be returned to a cancelled caller.")
+
+        scope = CancelScope()
+        task = asyncio.create_task(generate())
+        async with asyncio.timeout(2):
+            await deleting.wait()
+            scope.cancel()
+            await asyncio.sleep(0)
+            self.assertFalse(task.done())
+            finish_delete.set()
+            await task
+
+        self.assertTrue(scope.cancelled_caught)
+        self.assert_calls(requests, _SUCCESS)
+
+    async def test_abort_deadline_still_allows_delete(self):
+        def time_out(request):
+            raise httpx.ReadTimeout("model still running", request=request)
+
+        async def end(request):
+            if request.method == "POST":
+                await asyncio.Event().wait()
+            return httpx.Response(200, json=True)
+
+        agent, _, requests = self.make_agent(message=time_out, end=end)
+        with patch("viya_cron.windows_llm.opencode_agent.client._CLEANUP_TIMEOUT", 0.05):
+            async with asyncio.timeout(2):
+                with self.assertRaisesRegex(AgentGenerationError, "timed out") as raised:
+                    await agent.generate(_RESULT, _QUESTION)
+        self.assertEqual(raised.exception.__notes__, ["OpenCode failed to abort the session."])
+        self.assert_calls(requests, _SUCCESS[:-1] + [("POST", f"{_SESSION}/abort"), _SUCCESS[-1]])

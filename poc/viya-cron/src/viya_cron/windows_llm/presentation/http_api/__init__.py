@@ -64,7 +64,7 @@ def create_app(
             yield
             return
 
-        client = httpx.Client(
+        client = httpx.AsyncClient(
             base_url=config.base_url, timeout=config.timeout, trust_env=False
         )
         app.state.http_client = client
@@ -72,7 +72,7 @@ def create_app(
             yield
         finally:
             app.state.http_client = None
-            client.close()
+            await client.aclose()
 
     app = FastAPI(title="Windows LLM Question API", lifespan=lifespan)
     app.state.opencode_config = opencode_config

@@ -1,9 +1,12 @@
 """Run one answer through the pinned OpenCode Server API."""
 
+import asyncio
 import json
 import re
 
 import httpx
+from anyio import CancelScope
+from anyio.lowlevel import checkpoint_if_cancelled
 
 _CLEANUP_TIMEOUT = 5.0
 _REQUEST_FAILURE = "The OpenCode request or JSON response failed."
@@ -18,47 +21,84 @@ class _OpenCodeRequestTimeout(_OpenCodeClientError):
 
 
 class OpenCodeClient:
-    def __init__(self, *, client: httpx.Client, model: str) -> None:
+    def __init__(self, *, client: httpx.AsyncClient, model: str) -> None:
         provider_id, _, model_id = model.partition("/")
         if provider_id != "ollama" or not model_id.strip():
             raise ValueError("Use the configured Ollama model in ollama/<model> format.")
         self._client = client
         self._model = {"providerID": provider_id, "modelID": model_id}
 
-    def answer_once(
+    async def answer_once(
         self, *, title: str, agent: str, system: str, facts: dict[str, object]
     ) -> str:
         """Return a validated answer after OpenCode confirms session deletion."""
-        session_id = None
-        failure = None
         try:
-            session_id = self._create_session(title=title)
-            return self._send_message(session_id, agent=agent, system=system, facts=facts)
-        except _OpenCodeClientError as exc:
-            failure = exc
-            if session_id is not None and isinstance(exc, _OpenCodeRequestTimeout):
-                try:
-                    self._end_session("POST", f"/session/{session_id}/abort", "abort")
-                except _OpenCodeClientError as abort_error:
-                    failure.add_note(str(abort_error))
+            session_id = await self._create_session(title=title)
+        except (_OpenCodeClientError, asyncio.CancelledError) as exc:
+            exc.add_note("OpenCode session cleanup skipped because no valid session ID was received.")
             raise
-        finally:
-            if session_id is not None:
-                try:
-                    self._end_session("DELETE", f"/session/{session_id}", "delete")
-                except _OpenCodeClientError as cleanup_error:
-                    if failure is None:
-                        raise
-                    failure.add_note(str(cleanup_error))
 
-    def _create_session(self, *, title: str) -> str:
-        session = self._request_json("POST", "/session", json={"title": title})
+        try:
+            answer = await self._send_message(session_id, agent=agent, system=system, facts=facts)
+        except (Exception, asyncio.CancelledError) as exc:
+            await self._finish_session(session_id, failure=exc)
+            raise
+
+        await self._finish_session(session_id)
+        return answer
+
+    async def _finish_session(self, session_id: str, *, failure: BaseException | None = None) -> None:
+        abort = isinstance(failure, (_OpenCodeRequestTimeout, asyncio.CancelledError))
+        cleanup = asyncio.create_task(self._cleanup_session(session_id, abort=abort))
+        cancellation = None
+        # FastAPI can cancel an AnyIO scope, while callers can also cancel this task directly.
+        with CancelScope(shield=True):
+            while not cleanup.done():
+                try:
+                    await asyncio.shield(cleanup)
+                except asyncio.CancelledError as exc:
+                    if cancellation is None:
+                        cancellation = exc
+
+        if failure is None and cancellation is None:
+            try:
+                await checkpoint_if_cancelled()
+            except asyncio.CancelledError as exc:
+                cancellation = exc
+
+        errors = cleanup.result()
+        primary = failure if failure is not None else cancellation
+        if primary is not None:
+            for error in errors:
+                primary.add_note(str(error))
+        if failure is None:
+            if cancellation is not None:
+                raise cancellation
+            if errors:
+                raise errors[0]
+
+    async def _cleanup_session(self, session_id: str, *, abort: bool) -> list[_OpenCodeClientError]:
+        path = f"/session/{session_id}"
+        actions = [("DELETE", path, "delete")]
+        if abort:
+            actions.insert(0, ("POST", f"{path}/abort", "abort"))
+
+        errors = []
+        for method, endpoint, action in actions:
+            try:
+                await self._end_session(method, endpoint, action)
+            except _OpenCodeClientError as exc:
+                errors.append(exc)
+        return errors
+
+    async def _create_session(self, *, title: str) -> str:
+        session = await self._request_json("POST", "/session", json={"title": title})
         session_id = session.get("id") if isinstance(session, dict) else None
         if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", session_id):
             raise _OpenCodeClientError("OpenCode returned an invalid session ID.")
         return session_id
 
-    def _send_message(
+    async def _send_message(
         self, session_id: str, *, agent: str, system: str, facts: dict[str, object]
     ) -> str:
         try:
@@ -66,7 +106,7 @@ class OpenCodeClient:
         except (TypeError, ValueError) as exc:
             raise _OpenCodeClientError(_REQUEST_FAILURE) from exc
 
-        reply = self._request_json(
+        reply = await self._request_json(
             "POST",
             f"/session/{session_id}/message",
             json={
@@ -78,9 +118,9 @@ class OpenCodeClient:
         )
         return self._answer_text(reply, session_id, agent)
 
-    def _request_json(self, method: str, path: str, **kwargs) -> object:
+    async def _request_json(self, method: str, path: str, **kwargs) -> object:
         try:
-            response = self._client.request(method, path, follow_redirects=False, **kwargs)
+            response = await self._client.request(method, path, follow_redirects=False, **kwargs)
             response.raise_for_status()
             return response.json()
         except httpx.TimeoutException as exc:
@@ -88,11 +128,14 @@ class OpenCodeClient:
         except (httpx.HTTPError, ValueError) as exc:
             raise _OpenCodeClientError(_REQUEST_FAILURE) from exc
 
-    def _end_session(self, method: str, path: str, action: str) -> None:
+    async def _end_session(self, method: str, path: str, action: str) -> None:
         try:
-            ended = self._request_json(method, path, timeout=_CLEANUP_TIMEOUT)
+            async with asyncio.timeout(_CLEANUP_TIMEOUT):
+                ended = await self._request_json(method, path, timeout=_CLEANUP_TIMEOUT)
         except _OpenCodeClientError as exc:
             raise _OpenCodeClientError(f"OpenCode failed to {action} the session.") from exc.__cause__
+        except (TimeoutError, RuntimeError) as exc:
+            raise _OpenCodeClientError(f"OpenCode failed to {action} the session.") from exc
         if ended is not True:
             raise _OpenCodeClientError(f"OpenCode did not confirm {action} of the session.")
 

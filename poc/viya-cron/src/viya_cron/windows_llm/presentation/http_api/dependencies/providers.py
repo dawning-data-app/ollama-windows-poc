@@ -17,7 +17,7 @@ from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 from .config import MCPConfig, OpenCodeConfig, get_mcp_config, get_opencode_config
 
 
-def get_http_client(request: Request) -> httpx.Client:
+def get_http_client(request: Request) -> httpx.AsyncClient:
     client = getattr(request.app.state, "http_client", None)
     if client is None:
         raise RuntimeError("The OpenCode HTTP client is unavailable.")
@@ -25,7 +25,7 @@ def get_http_client(request: Request) -> httpx.Client:
 
 
 def get_opencode_client(
-    client: Annotated[httpx.Client, Depends(get_http_client)],
+    client: Annotated[httpx.AsyncClient, Depends(get_http_client)],
     config: Annotated[OpenCodeConfig, Depends(get_opencode_config)],
 ) -> OpenCodeClient:
     return OpenCodeClient(client=client, model=config.model)
