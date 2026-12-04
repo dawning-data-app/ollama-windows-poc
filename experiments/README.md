@@ -60,3 +60,5 @@ PR #23 已將 Windows LLM Token 容量 Policy 合併至 `main`。呼叫端提供
 PR #25 已將 OpenCode Agent 直接注入與單次作答 session 管理合併至 `main`。呼叫端先建立 `OpenCodeClient`，再注入 Agent。Client 透過 `answer_once()` 完成作答與清理，Agent 組裝作答資料並轉譯公開錯誤。合併提交 `ce212f8` 的 137 項離線測試全數通過，標記為 `viya-cron-opencode-agent-v0.2.0`。 [單次作答驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-agent-直接注入與單次作答) · [PR #25](https://github.com/dawning-data-app/ollama-windows-poc/pull/25)
 
 PR #26 已將 Windows LLM 的獨立 Tokenizer 合併至 `main`。呼叫端提供本機 Qwen3.5-9B 官方詞表，由 `count_tokens(text: str) -> int` 計算單段原文。合併提交 `517aea2` 的 140 項離線測試及 5 組官方詞表計數樣本均通過，標記為 `viya-cron-windows-llm-tokenizer-v0.1.0`。 [Tokenizer 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-獨立-tokenizer) · [PR #26](https://github.com/dawning-data-app/ollama-windows-poc/pull/26)
+
+PR #27 已將 Windows LLM HTTP API 套件化並合併至 `main`。新增四個 FastAPI provider。OpenCode 共用 app lifespan 的 HTTP 連線池，MCP session 依請求管理。既有 Q1 路由沿用 processor stub。合併提交 `71e3e6f` 的 147 項離線測試全數通過，標記為 `viya-cron-windows-llm-http-api-v0.2.0`。 [HTTP 依賴驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-http-api-依賴與資源生命週期) · [PR #27](https://github.com/dawning-data-app/ollama-windows-poc/pull/27)

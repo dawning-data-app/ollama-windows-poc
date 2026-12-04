@@ -272,6 +272,21 @@ PR #25 於 2026-12-04 14:40:23（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #26 於 2026-12-04 15:06:25（UTC+8）合併至 `main` 並關閉，合併提交為 `517aea2`，驗收 tag 為 `viya-cron-windows-llm-tokenizer-v0.1.0`。 [PR #26](https://github.com/dawning-data-app/ollama-windows-poc/pull/26)
 
+## SAS Viya Cron Windows LLM HTTP API 依賴與資源生命週期
+
+`presentation.http_api` 已改為同名 Python 套件，保留原公開匯入與無參數 `create_app()`。呼叫端可在建立 app 時提供 OpenCode 與 MCP 的設定值物件，讓四個 FastAPI provider 讀取各自設定並管理資源。`POST /v1/answers` 沿用原 processor stub 與 Bearer 契約。 [HTTP API 依賴工作契約](../poc/viya-cron/README.md#http-api-依賴的-python-implementation-工作契約)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| OpenCode 連線池與 Agent 注入 | 通過。同一 app 的不同請求共用 lifespan 建立的同步 HTTP client，shutdown 關閉一次。不同 app 或重新啟動各有 client。獨立覆寫 `get_opencode_agent` 可驗證下層依賴無須解析。 |
+| MCP 請求資源 | 通過。每次請求使用 MCP VO 的 URL、Bearer token 和逾時設定，初始化成功後才提供 session。正常結束、初始化失敗或逾時及 consumer 失敗均驗證資源釋放。 |
+| MCP RPC 回應逾時 | 通過。審查發現初始化後的 RPC 缺少 SDK 回應時限。修正提交 `1b06a2b` 將 `MCPConfig.timeout` 傳給 `ClientSession`，以實際 SDK 和記憶體串流驗證工具呼叫逾時回報 408 錯誤碼與 transport 釋放。該討論已解決。 [審查討論](https://github.com/dawning-data-app/ollama-windows-poc/pull/27#discussion_r4796833011) |
+| 鎖檔與離線回歸 | 通過。合併提交 `71e3e6f` 的 `uv lock --offline --check` 與 147 項離線測試全部通過，含原 Q1 HTTP 回應及 Uvicorn loopback。 [測試程式](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。實機 OpenCode、正式 CAS 與真實 Q1 processor 接線留待另外驗收。
+
+PR #27 於 2026-12-04 15:43:54（UTC+8）合併至 `main` 並關閉，合併提交為 `71e3e6f`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.2.0`。 [PR #27](https://github.com/dawning-data-app/ollama-windows-poc/pull/27)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
