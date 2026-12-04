@@ -66,8 +66,8 @@ src/viya_cron/
 
 ### HTTP API 依賴的 `python-implementation` 工作契約
 
-呼叫端可在 `create_app(opencode_config=..., mcp_config=...)` 傳入
-`OpenCodeConfig` 與 `MCPConfig`。FastAPI lifespan 持有 OpenCode 的同步
+呼叫端將 `OpenCodeConfig` 與 `MCPConfig` 傳入下節的 `bootstrap_app`。
+FastAPI lifespan 持有 OpenCode 的同步
 HTTP client，同一 app 的請求共用連線池。MCP provider 每次請求各自開啟並
 釋放 transport 和 session。Q1 路由沿用原 processor stub。
 
@@ -82,6 +82,35 @@ HTTP client，同一 app 的請求共用連線池。MCP provider 每次請求各
 | `Goal` | 呼叫端可透過 `Depends` 取得共用 HTTP client、請求專用 MCP session、OpenCode client 或 `Agent`。 |
 | `Non-Goal` | 從 `POST /v1/answers` 執行真實 Q1 作答，或改動既有作答與查表契約。 |
 | `TestCase` | 驗證 lifespan、四個 provider 的注入與覆寫、URL 與憑證分流、資源清理、Q1 HTTP 契約及完整離線回歸。 |
+
+### HTTP API 組裝的 `python-implementation` 工作契約
+
+呼叫端備妥兩份設定，`bootstrap_app` 在呼叫時讀取
+`VIYA_WINDOWS_LLM_API_TOKEN`，再交由 `create_app` 驗證三個必填參數。
+
+```python
+from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
+
+app = bootstrap_app(
+    opencode_config=opencode_config,
+    mcp_config=mcp_config,
+)
+```
+
+需要直接提供入站 token 時，可呼叫
+`create_app(api_token=..., opencode_config=..., mcp_config=...)`。
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 組裝入口、三個必填 factory 參數、本地設定驗證、既有 providers、離線測試與本機審查圖件。 |
+| `Out-Of-Scope` | 設定載入器、Uvicorn 啟動程式、外部服務啟動探測、正式 Q1／CAS 接線、部署與發布。 |
+| `ReadOnly` | 依賴套件匯出、`providers.py`、OpenCode Agent、MCP Server、Q1／CAS 作答程式、`pyproject.toml`、`uv.lock` 與歷史驗收紀錄。 |
+| `Written` | `src/viya_cron/windows_llm/presentation/http_api/bootstrap.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | HTTP API 套件入口、`dependencies/config.py`、`opencode_agent/client.py`、HTTP 契約、`README.md` 與 `tests/test_windows_llm_http_api.py`。 |
+| `Goal` | 呼叫端提供兩份有效設定，組裝入口取得入站 token，FastAPI providers 可直接取得設定。 |
+| `Non-Goal` | 實機服務可達性驗收、Q1 作答或 HTTP 回應契約變更。 |
+| `TestCase` | 環境讀取時機、必填與設定驗證、入站與出站憑證分流、覆寫、資源清理及 HTTP 離線回歸。 |
 
 ## Windows LLM 單張 CAS 表查詢
 

@@ -22,7 +22,9 @@ Content-Type: application/json
 | `422` | `invalid_request` | JSON 無效、題號無效、缺欄或包含額外欄位。 |
 | `500` | `internal_error` | processor 尚未接線、執行失敗、回傳題號不符或結論無效。 |
 
-`create_app()` 從 `VIYA_WINDOWS_LLM_API_TOKEN` 讀取 HTTP 專用 token。設定缺失或空白時建立失敗。路由透過 `Depends(get_question_processor)` 取得 processor，每次有效請求呼叫一次 `run(question_id)`。`QuestionConclusion` 只有 `question_id` 和 `conclusion`。
+`http_api.bootstrap.bootstrap_app(opencode_config=..., mcp_config=...)` 在呼叫時從 `VIYA_WINDOWS_LLM_API_TOKEN` 讀取入站 token，並連同兩份設定傳給 `create_app`。底層 `create_app(api_token=..., opencode_config=..., mcp_config=...)` 使用顯式參數，token 缺值或空白時拒絕建立 app。MCP 出站認證使用 `mcp_config.token`。
+
+路由透過 `Depends(get_question_processor)` 取得 processor，每次有效請求呼叫一次 `run(question_id)`。`QuestionConclusion` 只有 `question_id` 和 `conclusion`。
 
 首期以 `app.dependency_overrides` 注入測試替身，驗收範圍是本機 HTTP 契約與 Uvicorn loopback。真實 processor、跨主機 HTTPS 與 Viya 接線留待後續。
 

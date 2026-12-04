@@ -6,12 +6,36 @@ from urllib.parse import urlsplit
 
 from fastapi import Request
 
+from viya_cron.windows_llm.opencode_agent.client import parse_opencode_model
+
 
 @dataclass(frozen=True)
 class OpenCodeConfig:
     base_url: str
     model: str
     timeout: float = 120.0
+
+    def __post_init__(self) -> None:
+        url_error = "OpenCode base_url must be an absolute HTTP(S) URL with a host."
+        if not isinstance(self.base_url, str) or any(char.isspace() for char in self.base_url):
+            raise ValueError(url_error)
+        try:
+            url = urlsplit(self.base_url)
+            port = url.port
+        except ValueError:
+            raise ValueError(url_error) from None
+        if url.scheme not in {"http", "https"} or not url.hostname or port == 0:
+            raise ValueError(url_error)
+
+        timeout_error = "OpenCode timeout must be positive and finite."
+        try:
+            valid_timeout = math.isfinite(self.timeout) and self.timeout > 0
+        except (TypeError, OverflowError):
+            raise ValueError(timeout_error) from None
+        if not valid_timeout:
+            raise ValueError(timeout_error)
+
+        parse_opencode_model(self.model)
 
 
 @dataclass(frozen=True)
@@ -40,14 +64,8 @@ class MCPConfig:
 
 
 def get_opencode_config(request: Request) -> OpenCodeConfig:
-    config = getattr(request.app.state, "opencode_config", None)
-    if config is None:
-        raise RuntimeError("OpenCode configuration is unavailable.")
-    return config
+    return request.app.state.opencode_config
 
 
 def get_mcp_config(request: Request) -> MCPConfig:
-    config = getattr(request.app.state, "mcp_config", None)
-    if config is None:
-        raise RuntimeError("MCP configuration is unavailable.")
-    return config
+    return request.app.state.mcp_config
