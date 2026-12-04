@@ -16,7 +16,7 @@ from viya_cron.windows_llm.artifact_store.jsonl import JsonlArtifactStore
 class JsonlArtifactStoreTests(TestCase):
     def setUp(self) -> None:
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.store: ArtifactStore = JsonlArtifactStore(self.directory)
+        self.store: ArtifactStore[DataFrame] = JsonlArtifactStore(self.directory)
 
     def test_writes_cas_records_as_utf8_json_lines_and_cleans_up(self) -> None:
         rows = DataFrame(

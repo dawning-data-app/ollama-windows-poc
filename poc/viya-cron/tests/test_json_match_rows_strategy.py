@@ -9,7 +9,8 @@ from unittest.mock import Mock, patch
 
 from pandas import DataFrame, Series, Timestamp
 
-from viya_cron.windows_llm.artifact_store import ArtifactRef
+from viya_cron.windows_llm.artifact_store import ArtifactRef, ArtifactStore
+from viya_cron.windows_llm.artifact_store.json import JsonArtifactBatch, JsonArtifactStore
 from viya_cron.windows_llm.match_rows_json import MatchRowsJsonEncoder
 from viya_cron.windows_llm.token_capacity.policy import TokenCapacityDecision, TokenCapacityPolicy
 from viya_cron.windows_llm.token_capacity.strategy import JsonMatchRowsStrategy
@@ -62,6 +63,19 @@ class MatchRowsJsonEncoderTests(TestCase):
         for columns in (["event", "event"], ["event", 2]):
             with self.subTest(columns=columns), self.assertRaisesRegex(ValueError, "unique strings"):
                 MatchRowsJsonEncoder.encode(DataFrame([[1, 2]], columns=columns))
+
+
+class JsonArtifactStoreTests(TestCase):
+    def test_materializes_prepared_json_through_explicit_artifact_store_contract(self) -> None:
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        store: ArtifactStore[JsonArtifactBatch] = JsonArtifactStore(directory)
+        batch = JsonArtifactBatch(text='[{"活動":"首演"}]', row_count=1)
+
+        self.assertIn(ArtifactStore, JsonArtifactStore.__mro__)
+        with store.materialize(batch) as reference:
+            self.assertEqual(reference.path.read_bytes(), batch.text.encode("utf-8"))
+            self.assertEqual(reference.row_count, batch.row_count)
+        self.assertFalse(reference.path.exists())
 
 
 class JsonMatchRowsStrategyTests(TestCase):

@@ -5,14 +5,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from viya_cron.windows_llm.artifact_store import ArtifactRef, ArtifactStore
-from viya_cron.windows_llm.artifact_store.json import materialize_json
+from viya_cron.windows_llm.artifact_store.json import JsonArtifactBatch, JsonArtifactStore
 from viya_cron.windows_llm.searcher import MatchRows
 
 from .policy import TokenCapacityDecision
 
 
 class MatchRowsStrategy:
-    def __init__(self, store: ArtifactStore) -> None:
+    def __init__(self, store: ArtifactStore[MatchRows]) -> None:
         self._store = store
 
     @contextmanager
@@ -31,7 +31,7 @@ class MatchRowsStrategy:
 
 class JsonMatchRowsStrategy:
     def __init__(self, directory: Path) -> None:
-        self._directory = directory.absolute()
+        self._store = JsonArtifactStore(directory)
 
     @contextmanager
     def prepare(
@@ -41,7 +41,7 @@ class JsonMatchRowsStrategy:
         if decision is TokenCapacityDecision.FITS:
             yield text
         elif decision is TokenCapacityDecision.DOES_NOT_FIT:
-            with materialize_json(self._directory, text, row_count) as reference:
+            with self._store.materialize(JsonArtifactBatch(text=text, row_count=row_count)) as reference:
                 yield reference
         else:
             raise ValueError("Expected a token capacity decision.")
