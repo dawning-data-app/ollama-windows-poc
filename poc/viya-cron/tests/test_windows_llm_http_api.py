@@ -5,14 +5,16 @@ import os
 import socket
 import unittest
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from typing import Annotated
-from unittest.mock import Mock, call, patch
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import httpx
 import uvicorn
+from anyio import create_memory_object_stream
 from fastapi import Depends
 from fastapi.testclient import TestClient
-from mcp import ClientSession
+from mcp import ClientSession, McpError
 
 from viya_cron.windows_llm.agent import Agent
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
@@ -24,7 +26,6 @@ from viya_cron.windows_llm.presentation.http_api import (
     create_app,
     get_question_processor,
 )
-
 from viya_cron.windows_llm.presentation.http_api.dependencies import (
     MCPConfig,
     OpenCodeConfig,
@@ -352,7 +353,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
 
         make_async_client = Mock(side_effect=lambda **_: client_context())
         make_transport = Mock(side_effect=lambda *_, **__: transport_context())
-        make_session = Mock(side_effect=lambda *_: session_context())
+        make_session = Mock(side_effect=lambda *_, **__: session_context())
         with (
             patch.object(providers, "httpx", Mock(AsyncClient=make_async_client)),
             patch.object(providers, "streamable_http_client", make_transport),
@@ -386,10 +387,43 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
                     make_transport.assert_called_with(
                         override.url, http_client=transport_clients[-1]
                     )
-                    make_session.assert_called_with(reader, writer)
+                    make_session.assert_called_with(
+                        reader, writer, read_timeout_seconds=timedelta(seconds=override.timeout)
+                    )
 
         self.assertEqual(consumed, session_objects[:3])
         self.assertEqual(len(set(session_objects)), 5)
+
+    def test_mcp_tool_call_uses_the_session_response_timeout(self) -> None:
+        config = MCPConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.025)
+        app = _make_app(mcp_config=config)
+        events = []
+
+        @asynccontextmanager
+        async def transport(*_, **__):
+            incoming, reader = create_memory_object_stream(1)
+            writer, outgoing = create_memory_object_stream(1)
+            try:
+                async with incoming, reader, writer, outgoing:
+                    yield reader, writer, None
+            finally:
+                events.append("transport closed")
+
+        @app.get("/test/mcp/timeout")
+        async def consume(session: Annotated[ClientSession, Depends(get_mcp_session)]) -> dict:
+            async with asyncio.timeout(1):
+                with self.assertRaises(McpError) as error:
+                    await session.call_tool("read_cas_table")
+            return {"code": error.exception.error.code}
+
+        with (
+            patch.object(providers, "streamable_http_client", transport),
+            patch.object(ClientSession, "initialize", new_callable=AsyncMock) as initialize,
+            TestClient(app) as client,
+        ):
+            self.assertEqual(client.get("/test/mcp/timeout").json(), {"code": 408})
+            initialize.assert_awaited_once()
+        self.assertEqual(events, ["transport closed"])
 
     def test_mcp_config_accepts_only_valid_loopback_url_bearer_and_timeout(self) -> None:
         defaults = {"url": "http://127.0.0.1:18766/mcp", "token": "synthetic-token"}

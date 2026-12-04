@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from typing import Annotated
 
 import httpx
@@ -47,7 +48,9 @@ async def get_mcp_session(
         async with streamable_http_client(config.url, http_client=transport) as (
             reader, writer, _
         ):
-            async with ClientSession(reader, writer) as session:
+            async with ClientSession(
+                reader, writer, read_timeout_seconds=timedelta(seconds=config.timeout)
+            ) as session:
                 async with asyncio.timeout(config.timeout):
                     await session.initialize()
                 yield session
