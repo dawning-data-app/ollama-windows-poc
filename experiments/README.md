@@ -58,3 +58,5 @@ PR #20 已將 Windows LLM 的同步 `POST /v1/answers` 合併至 `main`。本機
 PR #23 已將 Windows LLM Token 容量 Policy 合併至 `main`。呼叫端提供剩餘量與本次需求量，Policy 回傳 `FITS` 或 `DOES_NOT_FIT`。合併提交 `3c70bdf` 的 133 項離線測試全數通過，標記為 `viya-cron-token-capacity-v0.1.0`。 [Token 容量驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-token-容量判定) · [PR #23](https://github.com/dawning-data-app/ollama-windows-poc/pull/23)
 
 PR #25 已將 OpenCode Agent 直接注入與單次作答 session 管理合併至 `main`。呼叫端先建立 `OpenCodeClient`，再注入 Agent。Client 透過 `answer_once()` 完成作答與清理，Agent 組裝作答資料並轉譯公開錯誤。合併提交 `ce212f8` 的 137 項離線測試全數通過，標記為 `viya-cron-opencode-agent-v0.2.0`。 [單次作答驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-agent-直接注入與單次作答) · [PR #25](https://github.com/dawning-data-app/ollama-windows-poc/pull/25)
+
+PR #26 已將 Windows LLM 的獨立 Tokenizer 合併至 `main`。呼叫端提供本機 Qwen3.5-9B 官方詞表，由 `count_tokens(text: str) -> int` 計算單段原文。合併提交 `517aea2` 的 140 項離線測試及 5 組官方詞表計數樣本均通過，標記為 `viya-cron-windows-llm-tokenizer-v0.1.0`。 [Tokenizer 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-獨立-tokenizer) · [PR #26](https://github.com/dawning-data-app/ollama-windows-poc/pull/26)

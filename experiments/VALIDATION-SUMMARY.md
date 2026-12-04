@@ -201,7 +201,7 @@ PR #22 於 2026-12-04 13:36:58（UTC+8）合併至 `main` 並關閉，合併提�
 
 ## SAS Viya Cron Windows LLM ContextBudget
 
-`ContextBudget` 保存呼叫端提供的六個非負整數。`available_tokens` 從模型視窗扣除系統提示、題文、保留輸出、執行期開銷與安全邊際，結果最低為 `0`。用完或超出視窗都表示已無額度可加入 context。Token 計數與 Policy 接線留待後續。 [預算物件](../poc/viya-cron/src/viya_cron/windows_llm/token_capacity/context_budget.py)
+`ContextBudget` 保存呼叫端提供的六個非負整數。`available_tokens` 從模型視窗扣除系統提示、題文、保留輸出、執行期開銷與安全邊際，結果最低為 `0`。用完或超出視窗都表示已無額度可加入 context。單段原文已有獨立 Tokenizer。整筆請求的 context 預算與 Policy 接線留待後續。 [預算物件](../poc/viya-cron/src/viya_cron/windows_llm/token_capacity/context_budget.py) · [Tokenizer 驗收](#sas-viya-cron-windows-llm-獨立-tokenizer)
 
 | 驗收項目 | 結果與證據 |
 |---|---|
@@ -254,6 +254,23 @@ PR #23 於 2026-12-04 14:19:35（UTC+8）合併至 `main` 並關閉，合併提�
 本次驗收使用 macOS 的鎖定環境與 HTTPX 替身。OpenCode 與 Ollama 實機作答證據見 [PR #22 的驗收紀錄](#sas-viya-cron-opencode-agent-繁中作答)。
 
 PR #25 於 2026-12-04 14:40:23（UTC+8）合併至 `main` 並關閉，合併提交為 `ce212f8`，驗收 tag 為 `viya-cron-opencode-agent-v0.2.0`。 [PR #25](https://github.com/dawning-data-app/ollama-windows-poc/pull/25)
+
+## SAS Viya Cron Windows LLM 獨立 Tokenizer
+
+`QwenTokenizer` 實作 `Tokenizer` Protocol。初始化時載入呼叫端提供的本機 Qwen3.5-9B
+`tokenizer.json`，以 `count_tokens(text: str) -> int` 計算單段原文。整筆 OpenCode one-hit
+請求的 context 預算留待後續接線。 [使用說明](../poc/viya-cron/README.md#windows-llm-的獨立-tokenizer)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 文字計數與載入契約 | 通過。3 項 fixture 測試涵蓋空字串、已知計數、空白、關閉自動特殊 token、重複計數，以及缺檔與無效檔例外。 [測試程式](../poc/viya-cron/tests/test_tokenizer.py) |
+| Qwen 官方檔 | 通過。離線核對修訂 `21eca8a083a2121a92fba681f4a7c72cf20ff1a7` 的檔案 SHA-256。空字串、繁中、英文、中英混合及空白換行的計數分別為 `0`、`8`、`7`、`17`、`2`，均與同一官方檔的參考 encoder 一致。 |
+| 鎖檔與離線回歸 | 通過。功能提交 `d67a6ed` 通過 136 項離線測試，合併提交 `517aea2` 的 `uv lock --offline --check` 及 140 項離線測試全數通過。 |
+| Codex Code Review | 已審查功能提交 `d67a6ed`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/26#issuecomment-7404219033) |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線回歸。官方檔驗收使用 macOS 的本機檔案，Windows Ollama 完整請求用量仍未比對。
+
+PR #26 於 2026-12-04 15:06:25（UTC+8）合併至 `main` 並關閉，合併提交為 `517aea2`，驗收 tag 為 `viya-cron-windows-llm-tokenizer-v0.1.0`。 [PR #26](https://github.com/dawning-data-app/ollama-windows-poc/pull/26)
 
 ## Local Excel POC
 
