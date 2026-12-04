@@ -228,7 +228,7 @@ PR #20 於 2026-12-04 14:16:22（UTC+8）合併至 `main` 並關閉，合併提�
 
 ## SAS Viya Cron Windows LLM Token 容量判定
 
-`TokenCapacityPolicy.evaluate` 比較呼叫端依同一模型與計算基準提供的剩餘與所需 token 數。剩餘量達到需求時回傳 `TokenCapacityDecision.FITS`，容量不足時回傳 `DOES_NOT_FIT`。容量 Enum 供後續 Strategy 接線。 [Policy 原始碼](../poc/viya-cron/src/viya_cron/windows_llm/token_capacity/policy.py)
+`TokenCapacityPolicy.evaluate` 比較呼叫端依同一模型與計算基準提供的剩餘與所需 token 數。剩餘量達到需求時回傳 `TokenCapacityDecision.FITS`，容量不足時回傳 `DOES_NOT_FIT`。呼叫端可將容量 Enum 傳給 `MatchRowsStrategy` 分流命中列。 [Policy 原始碼](../poc/viya-cron/src/viya_cron/windows_llm/token_capacity/policy.py)
 
 | 驗收項目 | 結果與證據 |
 |---|---|
@@ -286,6 +286,21 @@ PR #26 於 2026-12-04 15:06:25（UTC+8）合併至 `main` 並關閉，合併提�
 從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。實機 OpenCode、正式 CAS 與真實 Q1 processor 接線留待另外驗收。
 
 PR #27 於 2026-12-04 15:43:54（UTC+8）合併至 `main` 並關閉，合併提交為 `71e3e6f`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.2.0`。 [PR #27](https://github.com/dawning-data-app/ollama-windows-poc/pull/27)
+
+## SAS Viya Cron CAS 命中列 JSONL 暫存
+
+`MatchRowsStrategy` 接收呼叫端提供的 `TokenCapacityDecision`。`FITS` 交回原 `MatchRows`。`DOES_NOT_FIT` 透過注入的 `ArtifactStore` 將整批寫成一份 UTF-8 JSONL。`ArtifactRef` 包含本機絕對路徑與命中列數。 [工作契約](../poc/viya-cron/README.md#cas-命中列-jsonl-暫存的-python-implementation-工作契約) · [Strategy 原始碼](../poc/viya-cron/src/viya_cron/windows_llm/token_capacity/strategy.py)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 容量分流與批次 | 通過。容量足夠時保留原 DataFrame，且 Store 未被呼叫。容量不足時，合成的 100 列逐筆寫入同一份 JSONL 的 100 行，引用的列數與實際內容一致。 [Strategy 測試](../poc/viya-cron/tests/test_match_rows_strategy.py) |
+| CAS JSON 編碼與檔案生命週期 | 通過。核對 UTF-8 繁中、欄位內換行、列順序、日期、缺值、空資料與不合法欄名。寫入關檔後可在同一個 `with` 內重新開檔並等待延遲讀取。正常及例外退出均驗證清理，並核對重疊使用、部分寫入失敗與清理例外的優先順序。 [Store 測試](../poc/viya-cron/tests/test_artifact_store.py) |
+| 鎖檔與離線回歸 | 通過。功能提交 `d346f64` 與合併提交 `5cfdd2b` 各通過 159 項離線測試。合併快照的 `uv lock --offline --check` 也通過。 |
+| Codex Code Review | 已審查功能提交 `d346f64`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/28#issuecomment-7406042941) |
+
+本次使用 macOS、CPython `3.12.12` 與合成資料。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。Agent 交付與 Windows 實機驗收留待後續。
+
+PR #28 於 2026-12-04 16:36:37（UTC+8）合併至 `main` 並關閉，合併提交為 `5cfdd2b`，驗收 tag 為 `viya-cron-match-rows-artifact-v0.1.0`。 [PR #28](https://github.com/dawning-data-app/ollama-windows-poc/pull/28)
 
 ## Local Excel POC
 
