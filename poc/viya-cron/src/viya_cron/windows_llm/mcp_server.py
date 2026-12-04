@@ -15,6 +15,7 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from pandas import DataFrame
 from swat import CAS
 
 from viya_cron.integration.config.loader import Loader
@@ -24,11 +25,12 @@ from viya_cron.integration.connection.protocols import ConnectionProvider
 from viya_cron.integration.table.gateway import Gateway
 from viya_cron.windows_llm.adapter import Adapter
 from viya_cron.windows_llm.searcher import Searcher
-from viya_cron.windows_llm.table_probe import CASTableProbe
+from viya_cron.windows_llm.table_probe import CASTableProbe, RENTAL_COLUMNS
 
 _HOST = "127.0.0.1"
 _SCOPE = "viya-cas:read"
-_TOOL_NAME = "search_cas_table"
+_SEARCH_TOOL = "search_cas_table"
+_READ_TOOL = "read_cas_table"
 _TOKEN_ENV = "VIYA_CAS_MCP_TOKEN"
 
 
@@ -39,13 +41,38 @@ class _SearchResult(TypedDict):
     matched_rows: list[dict[str, object]]
 
 
+class _ReadResult(TypedDict):
+    caslib: str
+    table_name: str
+    columns: list[str]
+    rows: list[dict[str, object]]
+
+
+def _column_names(frame: DataFrame) -> list[str]:
+    columns = frame.columns.tolist()
+    if not frame.columns.is_unique or not all(isinstance(column, str) for column in columns):
+        raise ValueError("CAS column names must be unique strings.")
+    return columns
+
+
+def _records(frame: DataFrame) -> list[dict[str, object]]:
+    # Pandas omits records for a frame with no columns.
+    if not len(frame.columns):
+        return [{} for _ in frame.index]
+    return json.loads(
+        frame.to_json(orient="records", date_format="iso", date_unit="ns", double_precision=15)
+    )
+
+
 class _CasMCP(FastMCP):
     async def call_tool(self, name: str, arguments: dict[str, object]):
         # Check raw arguments before FastMCP can coerce or discard fields.
-        if name == _TOOL_NAME:
+        if name == _SEARCH_TOOL:
             keyword = arguments.get("keyword")
             if arguments.keys() != {"keyword"} or not isinstance(keyword, str) or not keyword.strip():
                 raise ToolError("search_cas_table requires one nonblank string argument: keyword.")
+        if name == _READ_TOOL and arguments:
+            raise ToolError("read_cas_table does not accept arguments.")
         return await super().call_tool(name, arguments)
 
 
@@ -70,7 +97,7 @@ def create_server(
     token: str,
     port: int,
 ) -> FastMCP:
-    """Bind the tool to a single table and the caller's on-demand CAS provider."""
+    """Bind both tools to one table and the caller's on-demand CAS provider."""
     if not 1 <= port <= 65535:
         raise ValueError("Port must be between 1 and 65535.")
     if not caslib.strip() or not table_name.strip() or any(not column.strip() for column in search_columns):
@@ -94,15 +121,8 @@ def create_server(
         with provider.connect() as session:
             probe = CASTableProbe(Adapter(Gateway(session)), searcher)
             result = probe.probe(caslib=caslib, table_name=table_name, keyword=keyword)
-            column_index = result.matched_rows.columns
-            columns = column_index.tolist()
-            if not column_index.is_unique or not all(isinstance(column, str) for column in columns):
-                raise ValueError("CAS column names must be unique strings.")
-            rows = json.loads(
-                result.matched_rows.to_json(
-                    orient="records", date_format="iso", date_unit="ns", double_precision=15,
-                )
-            )
+            columns = _column_names(result.matched_rows)
+            rows = _records(result.matched_rows)
         return {
             "caslib": result.caslib,
             "table_name": result.table_name,
@@ -110,13 +130,28 @@ def create_server(
             "matched_rows": rows,
         }
 
-    @server.tool(name=_TOOL_NAME)
+    def read_in_cas() -> _ReadResult:
+        with provider.connect() as session:
+            frame = Adapter(Gateway(session)).fetch(table_name, caslib=caslib)
+            columns = [column for column in _column_names(frame) if column in RENTAL_COLUMNS]
+            rows = _records(frame.loc[:, columns])
+        return {"caslib": caslib, "table_name": table_name, "columns": columns, "rows": rows}
+
+    @server.tool(name=_SEARCH_TOOL)
     async def search_cas_table(keyword: str) -> _SearchResult:
         """Find literal, case-insensitive keyword matches in the configured CAS table."""
         try:
             return await asyncio.to_thread(search_in_cas, keyword)
         except Exception:
             raise ToolError("CAS table lookup failed.") from None
+
+    @server.tool(name=_READ_TOOL)
+    async def read_cas_table() -> _ReadResult:
+        """Read all rows and available rental columns from the configured CAS table."""
+        try:
+            return await asyncio.to_thread(read_in_cas)
+        except Exception:
+            raise ToolError("CAS table read failed.") from None
 
     return server
 
