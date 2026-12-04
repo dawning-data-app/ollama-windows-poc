@@ -302,6 +302,24 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 實機驗收記錄 OpenCode 版本、Ollama 模型與輸出。Q1 核對廠商、活動類型及租期。Q5 核對
 未見租用紀錄的區間、天數及可租性未知。Q6 核對涵蓋期間及超出期間的租用紀錄與可租性皆未知。
 
+### OpenCode Agent 套件重構的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 將 OpenCode Agent 搬入同名套件，抽出負責 API 與回應驗證的 `OpenCodeClient`，保留作答、逾時與 session 清理契約。 |
+| `Out-Of-Scope` | `MatchRows` 輸入預算、Viya HTTPS、排程、CAS、MCP、Writer、部署及 OpenCode 升級。 |
+| `ReadOnly` | 既有 `Agent` Protocol、`AgentContext`、`SystemPrompt`、`AnswerPipeline`、Q1–Q6 handler 與題庫、OpenCode 設定、`pyproject.toml`、`uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/opencode_agent/__init__.py`、`src/viya_cron/windows_llm/opencode_agent/agent.py`、`src/viya_cron/windows_llm/opencode_agent/client.py`。 |
+| `Deleted` | `src/viya_cron/windows_llm/opencode_agent.py`。 |
+| `Modify` | 本頁及 `tests/test_opencode_agent.py`。 |
+| `Goal` | 透過既有公開介面取得已確認清理 session 的繁中回答，或收到既有的生成或清理錯誤。 |
+| `Non-Goal` | 通用 OpenCode SDK、新公開 client 介面、其他模型後端、提示詞改版與資料遷移。 |
+| `TestCase` | 以全新 Python 程序驗證舊匯入，透過 HTTPX MockTransport 核對 Q1–Q6、回應驗證、清理順序及生成與刪除同時失敗的錯誤優先順序。執行 Viya Cron 完整離線回歸。 |
+
+呼叫端仍從 `viya_cron.windows_llm.opencode_agent` 匯入 `OpenCodeAgent` 與
+`AgentGenerationError`。這兩個類別的 `__module__` 改為
+`viya_cron.windows_llm.opencode_agent.agent`。
+
 ## Viya Job 固定題庫
 
 從 `poc/viya-cron/` 執行下列命令，可核對匯入路徑及 Q1 的題號與文字。

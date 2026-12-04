@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 import unittest
 
 import httpx
@@ -72,6 +74,21 @@ class OpenCodeAgentTests(unittest.TestCase):
 
     def assert_calls(self, requests, expected):
         self.assertEqual([(r.method, r.url.path) for r in requests], expected)
+
+    def test_legacy_imports_resolve_to_the_agent_definitions(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """from viya_cron.windows_llm.opencode_agent import AgentGenerationError, OpenCodeAgent
+from viya_cron.windows_llm.opencode_agent import agent
+
+assert AgentGenerationError is agent.AgentGenerationError
+assert OpenCodeAgent is agent.OpenCodeAgent
+""",
+            ],
+            check=True,
+        )
 
     def test_sends_six_answer_types_and_preserves_all_result_statuses(self):
         answer_cases = (
@@ -202,6 +219,18 @@ class OpenCodeAgentTests(unittest.TestCase):
                     self.assertEqual(len(raised.exception.__notes__), 2)
                 self.assertFalse(client.is_closed)
                 self.assertTrue(client.get("/check").json() is cleanup_ok)
+
+    def test_generation_error_keeps_its_cause_when_deletion_also_fails(self):
+        agent, _, requests = self.make_agent(
+            message=lambda _: httpx.Response(500),
+            end=lambda _: httpx.Response(503),
+        )
+        with self.assertRaisesRegex(AgentGenerationError, "request or JSON response failed") as raised:
+            agent.generate(_RESULT, _QUESTION)
+        self.assertIsInstance(raised.exception.__cause__, httpx.HTTPStatusError)
+        self.assertEqual(raised.exception.__cause__.response.status_code, 500)
+        self.assertEqual(raised.exception.__notes__, ["OpenCode failed to delete the session."])
+        self.assert_calls(requests, _SUCCESS)
 
     def test_successful_answer_with_failed_cleanup_surfaces_cleanup_error(self):
         agent, client, requests = self.make_agent(end=lambda _: httpx.Response(200, json=False))
