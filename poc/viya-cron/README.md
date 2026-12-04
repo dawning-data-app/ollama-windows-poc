@@ -376,6 +376,27 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
+### CAS 命中列 JSONL 暫存的 `python-implementation` 工作契約
+
+`MatchRowsStrategy` 接收呼叫端已取得的 `TokenCapacityDecision`。`FITS` 在 `with` 內交回
+原本的 `MatchRows`。`DOES_NOT_FIT` 將整批命中列寫成一個 UTF-8 JSONL，每行一筆，
+寫完並關檔後才交回 `ArtifactRef`。呼叫端在同一個 `with` 內完成讀取，若非同步讀取則先等候
+完成並關閉讀取端。Store 在正常或例外退出時刪除該批檔案。
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | `ArtifactStore`、`ArtifactRef`、JSONL 實作、接收既有容量判定的最小 Strategy 及離線測試。 |
+| `Out-Of-Scope` | Agent 交付與接線、共用 session JSONL、MCP／HTTP／OpenCode 介面、token 計數與預算計算、部署。 |
+| `ReadOnly` | 既有容量 Policy、`Searcher`、CAS JSON 編碼、Agent 與 API、既有測試、`pyproject.toml`、`uv.lock`。 |
+| `Written` | `src/viya_cron/windows_llm/artifact_store/` 的 `__init__.py`、`protocols.py`、`jsonl.py`，以及 `src/viya_cron/windows_llm/token_capacity/strategy.py`、`tests/test_artifact_store.py`、`tests/test_match_rows_strategy.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁新增 CAS 命中列 JSONL 暫存工作契約。 |
+| `Goal` | 容量足夠時保留原命中列，容量不足時透過 `ArtifactRef` 在用畢即清理的範圍內讀取完整命中列。 |
+| `Non-Goal` | 還原 DataFrame dtype 或 index、async Store 介面、長期保留、程序強制終止後回收殘檔。 |
+| `TestCase` | 驗證套件匯入、兩種容量判定、100 列寫入同一檔的 100 行、CAS JSON 編碼、空資料、無效欄名、延遲讀取、重疊使用範圍、失敗清理與錯誤優先順序，並執行完整離線回歸。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v`。
+
 ## Windows LLM 的獨立 Tokenizer
 
 OpenCode 每題建立新 session，一問一答。Tokenizer 可獨立計算一段原文的 token 數。整筆請求的
