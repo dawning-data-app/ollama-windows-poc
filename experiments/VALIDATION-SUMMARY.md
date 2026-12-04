@@ -78,7 +78,7 @@ PR #12 於 2026-12-01 合併至 `main` 並關閉，合併提交為 `4f55490`，�
 
 ## SAS Viya Cron 單表唯讀 CAS MCP
 
-Windows 同機的 MCP 只公開 `search_cas_table(keyword)`。服務查詢啟動設定指定的一張核准表，回傳表來源與完整命中列。`list_tables` 留待後續 topic。 [操作說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+PR #13 的 Windows 實機驗收版本只公開 `search_cas_table(keyword)`。服務查詢啟動設定指定的一張核准表，回傳表來源與完整命中列，`list_tables` 留待後續 topic。PR #19 隨後加入完整讀表工具。 [操作說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server) · [完整讀表驗收](#sas-viya-cron-q2q6-經唯讀-mcp-作答)
 
 | 驗收項目 | 結果與證據 |
 |---|---|
@@ -156,6 +156,20 @@ Writer 將已核對的題號、答案及多筆 CAS 來源寫成 `question_id`、
 實機驗收使用合成來源及 session 暫存表。實際業務表是否提供穩定的文字 `row_id`，以及接上 HTTPS 與排程的業務回寫，仍待驗證。 [Q1 重跑範例](../poc/viya-cron/README.md#手動驗收-q1-暫存表)
 
 PR #18 於 2026-12-02 18:08:51（UTC+8）合併至 `main` 並關閉，合併提交為 `c62121e`，驗收 tag 為 `viya-cron-writer-v0.1.0`。 [PR #18](https://github.com/dawning-data-app/ollama-windows-poc/pull/18)
+
+## SAS Viya Cron Q2–Q6 經唯讀 MCP 作答
+
+`AnswerPipeline.run()` 依固定題號分派。Q1 沿用 `search_cas_table(keyword)`。Q2–Q6 各呼叫一次無參數的 `read_cas_table()`，取得啟動時指定的核准表、全部列及實際觀察到的作答欄位。各 Handler 依題文篩選和計算，再附上表來源及可核對的列證據。 [Python 組裝範例](../poc/viya-cron/README.md#windows-llm-的-q2q6-作答)
+
+| 驗收項目 | 結果與證據 |
+|---|---|
+| 六題本機端到端 | 通過。使用實際 loopback MCP 與合成 CAS provider 核對 Q1 的列來源、Q2 兩段各 7 天與 3 天、Q3 共 56 筆且 10 月 8 筆最多、Q4 於 8/9 與 8/10 各有兩筆重疊、Q5 於 7 月有兩段無紀錄區間共 11 天。Q6 核對固定資料集涵蓋 2026 年 1–10 月，11/14–11/15 的租用紀錄及可租性均為未知。 [六題整合測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| 完整讀表與失敗處理 | 通過。核對兩項 MCP 工具、Bearer、拒絕額外參數、單次邏輯讀取、欄位投影、零筆回應的欄位證據及 session 清理。另驗證零筆、多廠商、最高月份平手、資料無效與讀取失敗。 [MCP 測試](../poc/viya-cron/tests/test_mcp_server.py) · [Handler 測試](../poc/viya-cron/tests/test_question_handlers.py) |
+| 離線回歸 | 通過。功能提交 `804ebda` 的 106 項與合併提交 `6188a75` 的 112 項鎖版離線測試全數通過。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑驗收。正式 Windows／CAS 的欄位映射和業務表仍待實機驗證。
+
+PR #19 於 2026-12-04 10:59:27（UTC+8）合併至 `main` 並關閉，合併提交為 `6188a75`，驗收 tag 為 `viya-cron-q2-q6-mcp-answer-v0.1.0`。 [PR #19](https://github.com/dawning-data-app/ollama-windows-poc/pull/19)
 
 ## Local Excel POC
 

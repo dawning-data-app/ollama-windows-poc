@@ -44,3 +44,5 @@ PR #16 已將唯讀 MCP 的來源欄名合併至 `main`。`search_cas_table(keyw
 PR #17 已將 Q1 Python 接入本機唯讀 MCP 並合併至 `main`。`AnswerPipeline.run("Q1")` 可經 MCP 查詢固定核准表，回傳原始租期與可核對的表、列來源。合併提交 `24d7af7` 重跑 96 項離線測試全數通過，標記為 `viya-cron-q1-mcp-answer-v0.1.0`。 [Q1 MCP 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-經唯讀-mcp-作答) · [PR #17](https://github.com/dawning-data-app/ollama-windows-poc/pull/17)
 
 PR #18 已將 Viya Job Writer 合併至 `main`。Mac 實機在 `CASUSER` 驗證同一個 session 的暫存表寫入、精確讀回與清理。合併提交 `c62121e` 的 102 項離線測試全數通過，標記為 `viya-cron-writer-v0.1.0`。 [Writer 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-viya-job-writer) · [PR #18](https://github.com/dawning-data-app/ollama-windows-poc/pull/18)
+
+PR #19 已將 Q2–Q6 Handler、`AnswerPipeline` 接線與核准單表的唯讀 `read_cas_table()` 合併至 `main`。合成 CAS 資料經本機 MCP 驗證六題作答，合併提交 `6188a75` 的 112 項離線測試全數通過，標記為 `viya-cron-q2-q6-mcp-answer-v0.1.0`。 [Q2–Q6 MCP 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q2q6-經唯讀-mcp-作答) · [PR #19](https://github.com/dawning-data-app/ollama-windows-poc/pull/19)
