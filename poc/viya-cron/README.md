@@ -378,7 +378,7 @@ Handler 使用非空文字欄位、唯一列 ID，以及同屬 `source_month` �
 ```powershell
 $env:PYTHONPATH = 'src'
 uv sync --locked
-uv run --locked python -m viya_cron.windows_llm.mcp_server `
+uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
   --input-root $env:CAS_INPUT_ROOT --config $env:CAS_CONFIG_FILE --port 8766 `
   --caslib '<核准 caslib>' --table-name '<核准表名>' --search-column '<搜尋欄位>'
 ```
