@@ -48,6 +48,22 @@ src/viya_cron/
 
 表格 Gateway 使用鎖定的 pandas 3.1.1 與 SWAT 1.17.2。`Gateway` 明確繼承 `Reader` 與 `Writer`，並接收呼叫端已開啟的 CAS session。接入 Viya Job 前，以隔離的 session 表驗證指定部署的表格權限、讀寫與清理。連線與清理的既有證據見 [E011 session 驗證紀錄](../../experiments/E011/README.md)。
 
+## Windows LLM cron HTTP 契約
+
+首期透過同步 `POST /v1/answers` 驗收 Q1 請求。測試以 processor 替身驗證同題號和繁中結論的往返。 [HTTP 契約及驗收命令](src/viya_cron/windows_llm/presentation/http-contract.md)
+
+| 欄位 | `python-implementation` topic 邊界 |
+| --- | --- |
+| `In-Scope` | FastAPI 路由、Bearer 認證、`QuestionProcessor` 和 `QuestionConclusion`、依賴覆寫測試、Uvicorn loopback 與本機審查圖件。 |
+| `Out-Of-Scope` | 真實 processor、OpenCode／MCP／CAS 接線、MCP 搬遷、資源 session 生命週期、六題專用答案 schema、Viya 排程與回寫、跨主機 HTTPS。 |
+| `ReadOnly` | 既有作答管線、題目 handlers、MCP Server 與其測試、CAS 整合層、`viya_job/`、歷史 `https-contract.md`。 |
+| `Written` | `src/viya_cron/windows_llm/presentation/http_api.py`、同目錄的 `http-contract.md`、`tests/test_windows_llm_http_api.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | `README.md`、`pyproject.toml`、`uv.lock`。 |
+| `Goal` | 使用替身驗證 Q1 只分派一次，且在同一次 HTTP 回應取得原題號及繁中結論。 |
+| `Non-Goal` | 實際產生業務答案、通用問答、批次與非同步作業。 |
+| `TestCase` | 精確回應欄位、繁中原文往返、成功一次及拒絕零次分派、認證順序、缺 token、未接線與錯誤遮蔽、Uvicorn loopback、完整離線回歸。 |
+
 ## Windows LLM 單張 CAS 表查詢
 
 由呼叫端開啟 CAS session。下列函式使用該 session，從指定表的 `event` 欄搜尋字面關鍵字。即使查無命中，結果仍包含該次查詢的 caslib 與表名。讀表或搜尋失敗時，既有例外會直接傳回呼叫端。
