@@ -446,6 +446,53 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v`。
 
+### OpenCode ContextBuilder 的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 泛型 `ContextBuilder[PartT]`、`OpenCodeContextBuilder`、兩種 part 型別、離線驗收與呼叫範例。 |
+| `Out-Of-Scope` | 正式呼叫端、Agent 組裝、Client 傳送、OpenCode 實機讀檔、HTTP／MCP 接線及部署。 |
+| `ReadOnly` | `MatchRows`、`ArtifactRef`、Tokenizer、`ContextBudget`、容量 Policy、Strategy、JSONL Store、Agent、Client、既有測試、依賴及鎖檔。 |
+| `Written` | `src/viya_cron/windows_llm/context_builder.py`、`src/viya_cron/windows_llm/opencode_agent/context_builder.py`、`tests/test_context_builder.py`。審查圖件存於本機。 |
+| `Deleted` | 無。 |
+| `Modify` | 本頁新增工作契約與呼叫範例。 |
+| `Goal` | Text part 保留計數用的原字串，file part 指向 `prepare()` 範圍內的 JSONL。 |
+| `Non-Goal` | 由 Builder 序列化命中列、判定容量或管理暫存檔。 |
+| `TestCase` | 驗證兩種容量判定、原字串、part 欄位、URI 編碼、正常與例外退出時的暫存檔清理，並執行完整離線回歸。 |
+
+呼叫端已備妥 `rows`、`tokenizer`、`budget` 與 `strategy`。先將原始命中列序列化成
+`rows_json`，用該字串計數再交給容量 Policy。Strategy 接收原始命中列與判定。容量足夠時，
+將同一份 `rows_json` 交給 Builder。容量不足時，使用 Strategy 交回的 `ArtifactRef`。
+
+```python
+from viya_cron.windows_llm.artifact_store import ArtifactRef
+from viya_cron.windows_llm.opencode_agent.context_builder import OpenCodeContextBuilder
+from viya_cron.windows_llm.token_capacity.policy import TokenCapacityPolicy
+
+if not rows.columns.is_unique or not all(isinstance(column, str) for column in rows.columns):
+    raise ValueError("CAS column names must be unique strings.")
+
+if len(rows.columns) == 0:
+    rows_json = "[" + ",".join("{}" for _ in rows.index) + "]"
+else:
+    rows_json = rows.to_json(
+        orient="records", date_format="iso", date_unit="ns",
+        double_precision=15, force_ascii=False,
+    )
+
+decision = TokenCapacityPolicy.evaluate(
+    remaining_tokens=budget.available_tokens,
+    required_tokens=tokenizer.count_tokens(rows_json),
+)
+builder = OpenCodeContextBuilder()
+with strategy.prepare(rows, decision) as prepared:
+    part = builder.build(prepared if isinstance(prepared, ArtifactRef) else rows_json)
+    # 在此處使用 part，檔案分支須在離開 with 前完成讀取。
+```
+
+Builder 保留 text part 的字串內容，或以 `text/plain` 和 `file://` URI 組裝 file part。
+暫存檔的寫入與清理沿用 Strategy 和 Store。Agent 組裝及 Client 傳送留待後續接線。
+
 ## Windows LLM 的獨立 Tokenizer
 
 OpenCode 每題建立新 session，一問一答。Tokenizer 可獨立計算一段原文的 token 數。整筆請求的
