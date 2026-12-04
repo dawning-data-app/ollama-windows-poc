@@ -1,6 +1,5 @@
 """Synchronous HTTP contract for the Windows LLM question processor."""
 
-import os
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -16,7 +15,6 @@ from pydantic import BaseModel, ConfigDict
 from .dependencies.config import MCPConfig, OpenCodeConfig
 
 
-_TOKEN_ENV = "VIYA_WINDOWS_LLM_API_TOKEN"
 _ANSWERS_PATH = "/v1/answers"
 
 
@@ -49,23 +47,24 @@ def get_question_processor() -> QuestionProcessor | None:
 
 def create_app(
     *,
-    opencode_config: OpenCodeConfig | None = None,
-    mcp_config: MCPConfig | None = None,
+    api_token: str,
+    opencode_config: OpenCodeConfig,
+    mcp_config: MCPConfig,
 ) -> FastAPI:
-    token = os.environ.get(_TOKEN_ENV, "")
-    if not token.strip():
-        raise ValueError(f"{_TOKEN_ENV} must contain a nonblank Bearer token.")
-    expected_token = token.encode("utf-8")
+    if not isinstance(api_token, str) or not api_token.strip():
+        raise ValueError("api_token must contain a nonblank Bearer token.")
+    if not isinstance(opencode_config, OpenCodeConfig):
+        raise TypeError("opencode_config must be an OpenCodeConfig.")
+    if not isinstance(mcp_config, MCPConfig):
+        raise TypeError("mcp_config must be an MCPConfig.")
+    expected_token = api_token.encode("utf-8")
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        config = app.state.opencode_config
-        if config is None:
-            yield
-            return
-
         client = httpx.AsyncClient(
-            base_url=config.base_url, timeout=config.timeout, trust_env=False
+            base_url=opencode_config.base_url,
+            timeout=opencode_config.timeout,
+            trust_env=False,
         )
         app.state.http_client = client
         try:

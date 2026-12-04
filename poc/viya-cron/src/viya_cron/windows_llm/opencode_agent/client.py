@@ -20,11 +20,19 @@ class _OpenCodeRequestTimeout(_OpenCodeClientError):
     """The OpenCode request timed out."""
 
 
+def parse_opencode_model(model: str) -> tuple[str, str]:
+    error = "Use the configured Ollama model in ollama/<model> format."
+    if not isinstance(model, str):
+        raise ValueError(error)
+    provider_id, _, model_id = model.partition("/")
+    if provider_id != "ollama" or not model_id.strip():
+        raise ValueError(error)
+    return provider_id, model_id
+
+
 class OpenCodeClient:
     def __init__(self, *, client: httpx.AsyncClient, model: str) -> None:
-        provider_id, _, model_id = model.partition("/")
-        if provider_id != "ollama" or not model_id.strip():
-            raise ValueError("Use the configured Ollama model in ollama/<model> format.")
+        provider_id, model_id = parse_opencode_model(model)
         self._client = client
         self._model = {"providerID": provider_id, "modelID": model_id}
 

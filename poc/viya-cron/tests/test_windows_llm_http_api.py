@@ -27,6 +27,7 @@ from viya_cron.windows_llm.presentation.http_api import (
     create_app,
     get_question_processor,
 )
+from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
 from viya_cron.windows_llm.presentation.http_api.dependencies import (
     MCPConfig,
     OpenCodeConfig,
@@ -47,32 +48,82 @@ _HEADERS = {"Authorization": f"Bearer {_TOKEN}"}
 _REQUEST = {"question_id": "Q1"}
 _CONCLUSION = "這是一則用於驗證往返的繁體中文結論。"
 _RESPONSE = {"question_id": "Q1", "conclusion": _CONCLUSION}
+_OPENCODE_CONFIG = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
+_MCP_CONFIG = MCPConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token")
 
 
 def _make_app(
     *,
-    opencode_config: OpenCodeConfig | None = None,
-    mcp_config: MCPConfig | None = None,
+    opencode_config: OpenCodeConfig = _OPENCODE_CONFIG,
+    mcp_config: MCPConfig = _MCP_CONFIG,
 ):
-    with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
-        return create_app(opencode_config=opencode_config, mcp_config=mcp_config)
+    return create_app(api_token=_TOKEN, opencode_config=opencode_config, mcp_config=mcp_config)
+
+
+class WindowsLLMAppConstructionTests(unittest.TestCase):
+    def test_factory_requires_all_arguments(self) -> None:
+        arguments = {
+            "api_token": _TOKEN,
+            "opencode_config": _OPENCODE_CONFIG,
+            "mcp_config": _MCP_CONFIG,
+        }
+        for name in arguments:
+            with self.subTest(name=name), self.assertRaisesRegex(TypeError, name):
+                create_app(**{key: value for key, value in arguments.items() if key != name})
+
+    def test_factory_rejects_invalid_config_types(self) -> None:
+        for name in ("opencode_config", "mcp_config"):
+            for value in (None, object()):
+                arguments = {
+                    "api_token": _TOKEN,
+                    "opencode_config": _OPENCODE_CONFIG,
+                    "mcp_config": _MCP_CONFIG,
+                }
+                arguments[name] = value
+                with self.subTest(name=name, value=value), self.assertRaisesRegex(TypeError, name):
+                    create_app(**arguments)
+
+    def test_factory_rejects_invalid_tokens(self) -> None:
+        for token in (None, 42, "", "  "):
+            with self.subTest(token=token), self.assertRaisesRegex(ValueError, "api_token"):
+                create_app(api_token=token, opencode_config=_OPENCODE_CONFIG, mcp_config=_MCP_CONFIG)
+
+    def test_bootstrap_reads_the_token_on_each_call(self) -> None:
+        settings = {"opencode_config": _OPENCODE_CONFIG, "mcp_config": _MCP_CONFIG}
+        other_token = "second-synthetic-http-token"
+        with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
+            first_app = bootstrap_app(**settings)
+        with patch.dict(os.environ, {_TOKEN_ENV: other_token}):
+            second_app = bootstrap_app(**settings)
+
+        for app, expected in ((first_app, _TOKEN), (second_app, other_token)):
+            with self.subTest(expected=expected), TestClient(app) as client:
+                accepted = client.post(_PATH, headers={"Authorization": f"Bearer {expected}"}, json={})
+                denied = client.post(_PATH, headers={"Authorization": f"Bearer {_MCP_CONFIG.token}"}, json={})
+                self.assertEqual(accepted.status_code, 422)
+                self.assertEqual(denied.status_code, 401)
+
+    def test_bootstrap_requires_a_token_in_the_environment(self) -> None:
+        for environment in ({}, {_TOKEN_ENV: "  "}):
+            with self.subTest(environment=environment), patch.dict(os.environ, environment, clear=True):
+                with self.assertRaisesRegex(ValueError, "api_token"):
+                    bootstrap_app(opencode_config=_OPENCODE_CONFIG, mcp_config=_MCP_CONFIG)
+
+    def test_factory_uses_the_explicit_token_with_a_different_environment_token(self) -> None:
+        with patch.dict(os.environ, {_TOKEN_ENV: _MCP_CONFIG.token}), TestClient(_make_app()) as client:
+            accepted = client.post(_PATH, headers=_HEADERS, json={})
+            denied = client.post(_PATH, headers={"Authorization": f"Bearer {_MCP_CONFIG.token}"}, json={})
+            self.assertEqual(accepted.status_code, 422)
+            self.assertEqual(denied.status_code, 401)
 
 
 class WindowsLLMHTTPTests(unittest.TestCase):
     def setUp(self) -> None:
-        with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
-            self.app = create_app()
+        self.app = _make_app()
         self.processor = Mock(spec=QuestionProcessor)
         self.processor.run.return_value = QuestionConclusion("Q1", _CONCLUSION)
         self.app.dependency_overrides[get_question_processor] = lambda: self.processor
         self.client = self.enterContext(TestClient(self.app))
-
-    def test_startup_requires_a_token(self) -> None:
-        for environment in ({}, {_TOKEN_ENV: "  "}):
-            with self.subTest(environment=environment):
-                with patch.dict(os.environ, environment, clear=True):
-                    with self.assertRaisesRegex(ValueError, _TOKEN_ENV):
-                        create_app()
 
     def test_valid_request_returns_the_original_conclusion_and_dispatches_once(self) -> None:
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
@@ -145,7 +196,8 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
 class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_uvicorn_loopback(self) -> None:
-        app = _make_app()
+        with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
+            app = bootstrap_app(opencode_config=_OPENCODE_CONFIG, mcp_config=_MCP_CONFIG)
         processor = Mock(spec=QuestionProcessor)
         processor.run.return_value = QuestionConclusion("Q1", _CONCLUSION)
         app.dependency_overrides[get_question_processor] = lambda: processor
@@ -321,7 +373,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             self.assertIsInstance(resolved_agents[0], OpenCodeAgent)
             answer_once.assert_awaited_once()
 
-    def test_agent_override_skips_the_unconfigured_opencode_dependencies(self) -> None:
+    def test_agent_override_skips_the_opencode_client_provider(self) -> None:
         app = _make_app()
         agent = Mock(spec=Agent)
         replacement = Mock(return_value=agent)
@@ -332,28 +384,64 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             self.assertIs(injected, agent)
             return {}
 
-        with patch.object(http_api, "httpx") as http, TestClient(app) as client:
+        with patch.object(providers, "OpenCodeClient") as make_client, TestClient(app) as client:
             self.assertEqual(client.get("/test/agent").status_code, 200)
-            http.AsyncClient.assert_not_called()
+            self.assertFalse(app.state.http_client.is_closed)
+            make_client.assert_not_called()
         replacement.assert_called_once_with()
 
-    def test_only_requested_unconfigured_dependencies_fail(self) -> None:
+    def test_http_pool_requires_an_active_lifespan(self) -> None:
         app = _make_app()
 
         @app.get("/test/pool")
         def consume_http(_: Annotated[httpx.AsyncClient, Depends(get_http_client)]) -> dict:
-            self.fail("An unconfigured client must not reach the consumer.")
+            self.fail("The HTTP client must not reach the consumer outside the app lifespan.")
 
-        @app.get("/test/mcp")
-        async def consume_mcp(_: Annotated[ClientSession, Depends(get_mcp_session)]) -> dict:
-            self.fail("An unconfigured MCP session must not reach the consumer.")
+        client = TestClient(app)
+        self.addCleanup(client.close)
+        with self.assertRaisesRegex(RuntimeError, "OpenCode HTTP client is unavailable"):
+            client.get("/test/pool")
 
-        with patch.object(providers, "httpx") as http, TestClient(app) as client:
-            with self.assertRaisesRegex(RuntimeError, "OpenCode HTTP client is unavailable"):
-                client.get("/test/pool")
-            with self.assertRaisesRegex(RuntimeError, "MCP configuration is unavailable"):
-                client.get("/test/mcp")
-            http.AsyncClient.assert_not_called()
+    def test_startup_uses_local_settings_without_external_requests(self) -> None:
+        app = _make_app()
+
+        @app.get("/test/config")
+        def consume(
+            opencode: Annotated[OpenCodeConfig, Depends(get_opencode_config)],
+            mcp: Annotated[MCPConfig, Depends(get_mcp_config)],
+        ) -> dict:
+            self.assertIs(opencode, _OPENCODE_CONFIG)
+            self.assertIs(mcp, _MCP_CONFIG)
+            return {}
+
+        with (
+            patch.object(httpx.AsyncClient, "send") as send,
+            patch.object(providers, "streamable_http_client") as mcp_transport,
+            TestClient(app),
+        ):
+            send.assert_not_awaited()
+            mcp_transport.assert_not_called()
+
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/test/config").status_code, 200)
+
+    def test_opencode_config_validates_url_model_and_timeout(self) -> None:
+        settings = {"base_url": "https://opencode.example.test", "model": "ollama/test", "timeout": 2}
+        self.assertEqual(OpenCodeConfig(**settings).base_url, settings["base_url"])
+        for name, value in (
+            ("base_url", "relative/path"),
+            ("base_url", "ftp://opencode.example.test"),
+            ("base_url", "http://"),
+            ("base_url", "http://opencode.example.test:65536"),
+            ("model", "openai/test"),
+            ("model", "ollama/ "),
+            ("timeout", 0),
+            ("timeout", float("inf")),
+            ("timeout", "2"),
+        ):
+            message = "ollama/<model>" if name == "model" else name
+            with self.subTest(name=name, value=value), self.assertRaisesRegex(ValueError, message):
+                OpenCodeConfig(**(settings | {name: value}))
 
     def test_mcp_uses_its_own_config_and_releases_request_resources(self) -> None:
         mcp = MCPConfig(url="http://127.0.0.1:18766/mcp", token="mcp-synthetic", timeout=0.05)
