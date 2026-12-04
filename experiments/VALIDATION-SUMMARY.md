@@ -317,6 +317,22 @@ PR #28 於 2026-12-04 16:36:37（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #29 於 2026-12-04 16:40:41（UTC+8）合併至 `main` 並關閉，合併提交為 `af5e814`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.3.0`。 [PR #29](https://github.com/dawning-data-app/ollama-windows-poc/pull/29) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-windows-llm-http-api-v0.3.0)
 
+## SAS Viya Cron OpenCode Agent 非同步作答與清理
+
+`Agent.generate()` 與 `OpenCodeClient.answer_once()` 遷移為 async。Python 呼叫端注入 `httpx.AsyncClient` 並以 `await` 呼叫。FastAPI lifespan 建立和關閉 app 共用的 HTTP client，每次作答各自管理遠端 session。App 組裝沿用 PR #29 的必填設定與 bootstrap 契約。 [組裝說明](../poc/viya-cron/README.md#從-pipeline-生成繁中回答)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| Async 作答契約 | 通過。以合成 `AnswerResult` 和 HTTPX MockTransport 核對 Q1–Q6 的事實輸入、公開匯入路徑、回答驗證與錯誤轉譯。成功回答等到遠端確認刪除才回傳。 [Agent 測試](../poc/viya-cron/tests/test_opencode_agent.py) |
+| 逾時、取消與清理 | 通過。已有 session ID 的生成逾時或取消會依序嘗試中止與刪除，兩個操作各限 5 秒。核對重複取消、清理失敗與缺少有效 ID 的診斷，以及原始錯誤或取消的傳遞。 [Agent 測試](../poc/viya-cron/tests/test_opencode_agent.py) |
+| 並行隔離與 HTTP 回歸 | 通過。重疊請求共用同一 app client，各自持有 OpenCode 作答 session。取消其中一個請求後，另一個仍可完成。核對 shutdown 關閉一次、依賴覆寫、Bearer 驗證及既有 Q1 回應契約。 [HTTP 測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `b861cd4` 與實際合併提交 `e74828b` 各通過 171 項離線測試。合併提交的 `uv lock --offline --check` 也通過。 |
+| Codex Code Review | 已審查 PR 最終提交 `b861cd4`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/30#issuecomment-7406651738) |
+
+本次驗收使用 macOS、CPython `3.12.12`、合成資料及受控 OpenCode 回覆。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。Q1 HTTP 路由仍使用 processor stub，真實作答接線等候 MCP 提供依表名查詢的介面。正式 CAS 與 Q1 端到端驗收留待後續。
+
+PR #30 於 2026-12-04 17:01:04（UTC+8）合併至 `main` 並關閉，合併提交為 `e74828b`，驗收 tag 為 `viya-cron-opencode-agent-v0.3.0`。 [PR #30](https://github.com/dawning-data-app/ollama-windows-poc/pull/30) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-opencode-agent-v0.3.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |

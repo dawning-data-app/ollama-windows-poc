@@ -66,3 +66,5 @@ PR #27 已將 Windows LLM HTTP API 套件化並合併至 `main`。新增四個 F
 PR #28 已將 CAS 命中列的容量分流與 JSONL 暫存合併至 `main`。容量足夠時交回原 `MatchRows`，不足時將整批命中列寫入一份 JSONL，並在 `ArtifactRef` 的使用範圍結束時清理。合併提交 `5cfdd2b` 的鎖檔檢查與 159 項離線測試全數通過，標記為 `viya-cron-match-rows-artifact-v0.1.0`。 [JSONL 暫存驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-cas-命中列-jsonl-暫存) · [PR #28](https://github.com/dawning-data-app/ollama-windows-poc/pull/28)
 
 PR #29 已將 Windows LLM HTTP API 的必填組裝合併至 `main`。`bootstrap_app` 讀取入站 token，將它與 OpenCode、MCP 設定交給 `create_app` 驗證。合併提交 `af5e814` 的鎖檔檢查、22 項 HTTP 定向測試及 166 項完整離線回歸均通過，標記為 `viya-cron-windows-llm-http-api-v0.3.0`。 [HTTP 組裝驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-http-api-必填組裝) · [PR #29](https://github.com/dawning-data-app/ollama-windows-poc/pull/29)
+
+PR #30 已將 OpenCode 作答與 session 清理遷移至 async 並合併至 `main`。FastAPI 管理共用的 `httpx.AsyncClient`，單次作答在回傳前確認遠端 session 已刪除。合併提交 `e74828b` 的鎖檔檢查與 171 項離線測試均通過，標記為 `viya-cron-opencode-agent-v0.3.0`。Q1 HTTP 路由仍使用 processor stub，依表名查詢的 MCP 契約留待後續。 [OpenCode async 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-agent-非同步作答與清理) · [PR #30](https://github.com/dawning-data-app/ollama-windows-poc/pull/30)
