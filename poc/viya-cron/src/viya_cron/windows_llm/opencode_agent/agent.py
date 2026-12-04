@@ -25,7 +25,7 @@ class OpenCodeAgent(Agent):
     def __init__(self, *, client: OpenCodeClient) -> None:
         self._client = client
 
-    def generate(self, result: AnswerResult, context: AgentContext) -> str:
+    async def generate(self, result: AnswerResult, context: AgentContext) -> str:
         facts = {
             "question_text": context.question_text,
             "question_id": result.question_id,
@@ -38,7 +38,7 @@ class OpenCodeAgent(Agent):
             "reason": result.reason.value if result.reason is not None else None,
         }
         try:
-            return self._client.answer_once(
+            return await self._client.answer_once(
                 title="Viya Cron answer",
                 agent=_AGENT_NAME,
                 system=_SYSTEM_PROMPT.text,

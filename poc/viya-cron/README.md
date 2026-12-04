@@ -67,8 +67,8 @@ src/viya_cron/
 ### HTTP API 依賴的 `python-implementation` 工作契約
 
 呼叫端將 `OpenCodeConfig` 與 `MCPConfig` 傳入下節的 `bootstrap_app`。
-FastAPI lifespan 持有 OpenCode 的同步
-HTTP client，同一 app 的請求共用連線池。MCP provider 每次請求各自開啟並
+FastAPI lifespan 持有 OpenCode 的 `httpx.AsyncClient`，同一 app 的請求共用連線池。
+MCP provider 每次請求各自開啟並
 釋放 transport 和 session。Q1 路由沿用原 processor stub。
 
 | 欄位 | Topic 邊界 |
@@ -319,9 +319,11 @@ Python 呼叫須使用同一個 `ollama/<model>`。
 ### 從 Pipeline 生成繁中回答
 
 從同一 uv 專案用 `PYTHONPATH=src uv run --locked python` 執行下列範例。傳入前節組好的
-`AnswerPipeline` 和指定題號。呼叫端建立並關閉 `httpx.Client`，組裝 `OpenCodeClient` 後注入 Agent。120 秒是 HTTPX 請求逾時。
+`AnswerPipeline` 和指定題號。呼叫端建立並關閉 `httpx.AsyncClient`，組裝 `OpenCodeClient` 後注入 Agent。
+120 秒是 HTTPX 請求逾時。同步查表由 `asyncio.to_thread()` 執行，Agent 作答在目前的 event loop 等待。
 
 ```python
+import asyncio
 import httpx
 
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
@@ -331,20 +333,38 @@ from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 
 
-def generate_answer(pipeline: AnswerPipeline, question_id: str) -> tuple[AnswerResult, str]:
+async def generate_answer(pipeline: AnswerPipeline, question_id: str) -> tuple[AnswerResult, str]:
     question = next(item for item in QUESTION_PROMPTS if item.question_id == question_id)
-    result = pipeline.run(question.question_id)
-    with httpx.Client(
+    result = await asyncio.to_thread(pipeline.run, question.question_id)
+    async with httpx.AsyncClient(
         base_url="http://127.0.0.1:4096", timeout=120.0, trust_env=False
     ) as http_client:
         client = OpenCodeClient(client=http_client, model="ollama/qwen3.5:9b")
         agent: Agent = OpenCodeAgent(client=client)
-        return result, agent.generate(result, AgentContext(question.text))
+        return result, await agent.generate(result, AgentContext(question.text))
 ```
 
-每次 `OpenCodeClient.answer_once()` 使用新 session。作答逾時時，Client 先嘗試中止，再刪除本次
-session。只有取得有效 session ID 才執行清理，中止與刪除的請求逾時各為 5 秒。回答要等刪除確認後才
-會回傳。Agent 組裝作答資料並將 Client 錯誤轉譯為 `AgentGenerationError`，保留原始原因與清理註記。
+每次 `OpenCodeClient.answer_once()` 使用新 session。取得有效 session ID 後，若生成逾時或取消，
+Client 先嘗試中止再刪除。中止與刪除各限 5 秒。即使等候清理時再次取消，仍等待同一次清理收束。
+已開始刪除時沿用該次刪除。成功回答要等刪除確認後才回傳。Agent 將 Client 錯誤轉譯為
+`AgentGenerationError`，保留原始原因與清理註記。取消在清理後繼續傳遞。
+
+### Q1 HTTP 作答的 `python-implementation` 工作契約
+
+目前交付 OpenCode async。Q1 處理器將在 MCP 提供依表名查詢的契約後接入。
+Q1 指向 `TAIPEI_ARENA_202601_V2`，固定 caslib 與可讀表由 MCP server 管理。
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | OpenCode async、共用 HTTP client、單次作答 session 清理與覆寫測試。待 MCP 契約交付後接入 Q1 processor。 |
+| `Out-Of-Scope` | MCP 工具與授權設計、正式 CAS 驗收、動態選表、Q2–Q6 HTTP 接線、CAS 回寫、排程、HTTPS、部署與 MatchRows artifact。 |
+| `ReadOnly` | MCP server、CAS 整合、固定題庫、Q1 規則、公開 HTTP 契約、`pyproject.toml` 與 `uv.lock`。 |
+| `Written` | Q1 processor 待 MCP 契約確立後新增。 |
+| `Deleted` | 無。 |
+| `Modify` | Agent Protocol、OpenCode Client 與 Agent、HTTP app lifespan 與 OpenCode providers、對應測試及本頁。 |
+| `Goal` | OpenCode 完成作答並確認 session 刪除。接入 Q1 後，在同次 HTTP 回應回傳原題號與繁中結論。 |
+| `Non-Goal` | 新 HTTP 欄位、提示詞改版、資料遷移與正式表欄位映射。 |
+| `TestCase` | Async 作答、逾時或取消時的有界清理、並行隔離、lifespan 與既有 HTTP 回歸。Q1 接線待以合成六欄表、loopback MCP 與本機 OpenCode 驗收。 |
 
 ### OpenCode Agent 的 `python-implementation` 工作契約
 

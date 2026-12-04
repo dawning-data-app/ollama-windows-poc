@@ -17,6 +17,6 @@ class SystemPrompt:
 
 
 class Agent(Protocol):
-    def generate(self, result: AnswerResult, context: AgentContext) -> str:
+    async def generate(self, result: AnswerResult, context: AgentContext) -> str:
         """Express the result and its uncertainty in natural Traditional Chinese."""
         ...

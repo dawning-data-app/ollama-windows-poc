@@ -61,7 +61,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        client = httpx.Client(
+        client = httpx.AsyncClient(
             base_url=opencode_config.base_url,
             timeout=opencode_config.timeout,
             trust_env=False,
@@ -71,7 +71,7 @@ def create_app(
             yield
         finally:
             app.state.http_client = None
-            client.close()
+            await client.aclose()
 
     app = FastAPI(title="Windows LLM Question API", lifespan=lifespan)
     app.state.opencode_config = opencode_config

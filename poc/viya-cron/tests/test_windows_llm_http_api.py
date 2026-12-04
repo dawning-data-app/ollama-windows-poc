@@ -16,7 +16,8 @@ from fastapi import Depends
 from fastapi.testclient import TestClient
 from mcp import ClientSession, McpError
 
-from viya_cron.windows_llm.agent import Agent
+from viya_cron.windows_llm.agent import Agent, AgentContext
+from viya_cron.windows_llm.answer_pipeline import AnswerResult, AnswerStatus
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 from viya_cron.windows_llm.presentation import http_api
@@ -229,6 +230,69 @@ class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
         server.should_exit = True
         await asyncio.wait_for(task, 5)
 
+    async def test_overlapping_agent_requests_keep_their_opencode_sessions_separate(self) -> None:
+        config = OpenCodeConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
+        app = _make_app(opencode_config=config)
+        sessions = iter(("first", "second"))
+        generating = {session: asyncio.Event() for session in ("first", "second")}
+        finish_second = asyncio.Event()
+        calls = []
+
+        async def respond(request: httpx.Request) -> httpx.Response:
+            path = request.url.path
+            calls.append((request.method, path))
+            if path == "/session":
+                return httpx.Response(200, json={"id": next(sessions)})
+            if path.endswith("/message"):
+                session = path.split("/")[2]
+                generating[session].set()
+                if session == "first":
+                    await asyncio.Event().wait()
+                await finish_second.wait()
+                return httpx.Response(200, json={
+                    "info": {
+                        "role": "assistant", "sessionID": session, "agent": "viya-cron-answer",
+                        "providerID": "ollama", "modelID": "test",
+                    },
+                    "parts": [{"type": "text", "text": _CONCLUSION}],
+                })
+            return httpx.Response(200, json=True)
+
+        @app.get("/test/agent")
+        async def consume(agent: Annotated[Agent, Depends(get_opencode_agent)]) -> dict:
+            result = AnswerResult("Q1", AnswerStatus.NO_MATCH)
+            return {"conclusion": await agent.generate(result, AgentContext("固定題文"))}
+
+        pool = httpx.AsyncClient(base_url=config.base_url, transport=httpx.MockTransport(respond))
+        pool.aclose = AsyncMock(wraps=pool.aclose)
+        factory = Mock(return_value=pool)
+        with patch.object(http_api, "httpx", Mock(AsyncClient=factory)):
+            async with app.router.lifespan_context(app), httpx.AsyncClient(
+                base_url="http://test", transport=httpx.ASGITransport(app=app)
+            ) as caller:
+                async with asyncio.timeout(2):
+                    first = asyncio.create_task(caller.get("/test/agent"))
+                    await generating["first"].wait()
+                    second = asyncio.create_task(caller.get("/test/agent"))
+                    await generating["second"].wait()
+                    first.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await first
+                    self.assertFalse(second.done())
+                    finish_second.set()
+                    self.assertEqual((await second).json(), {"conclusion": _CONCLUSION})
+                self.assertFalse(pool.is_closed)
+            pool.aclose.assert_awaited_once_with()
+            self.assertTrue(pool.is_closed)
+
+        factory.assert_called_once()
+        self.assertEqual(calls, [
+            ("POST", "/session"), ("POST", "/session/first/message"),
+            ("POST", "/session"), ("POST", "/session/second/message"),
+            ("POST", "/session/first/abort"), ("DELETE", "/session/first"),
+            ("DELETE", "/session/second"),
+        ])
+
 
 class WindowsLLMHTTPDependencyTests(unittest.TestCase):
     def test_http_pool_is_shared_by_requests_and_closed_once_per_lifespan(self) -> None:
@@ -237,7 +301,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         second_app = _make_app(opencode_config=config)
         received = []
 
-        def consume(client: Annotated[httpx.Client, Depends(get_http_client)]) -> dict:
+        def consume(client: Annotated[httpx.AsyncClient, Depends(get_http_client)]) -> dict:
             received.append(client)
             return {"session_url": str(client.build_request("POST", "/session").url),
                     "timeout": client.timeout.read}
@@ -246,12 +310,12 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         second_app.get("/test/pool")(consume)
 
         def track_client(**kwargs):
-            client = httpx.Client(**kwargs)
-            client.close = Mock(wraps=client.close)
+            client = httpx.AsyncClient(**kwargs)
+            client.aclose = AsyncMock(wraps=client.aclose)
             return client
 
         factory = Mock(side_effect=track_client)
-        with patch.object(http_api, "httpx", Mock(Client=factory)):
+        with patch.object(http_api, "httpx", Mock(AsyncClient=factory)):
             with TestClient(app) as first, TestClient(second_app) as second:
                 self.assertEqual(first.get("/test/pool").json(), {
                     "session_url": f"{config.base_url}/session", "timeout": config.timeout,
@@ -260,9 +324,9 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
                 self.assertEqual(second.get("/test/pool").status_code, 200)
                 self.assertIs(received[0], received[1])
                 self.assertIsNot(received[0], received[2])
-                received[0].close.assert_not_called()
+                received[0].aclose.assert_not_awaited()
             for client in (received[0], received[2]):
-                client.close.assert_called_once_with()
+                client.aclose.assert_awaited_once_with()
                 self.assertTrue(client.is_closed)
             self.assertIsNone(app.state.http_client)
             self.assertIsNone(second_app.state.http_client)
@@ -270,7 +334,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             with TestClient(app) as restarted:
                 self.assertEqual(restarted.get("/test/pool").status_code, 200)
                 self.assertIsNot(received[0], received[3])
-            received[3].close.assert_called_once_with()
+            received[3].aclose.assert_awaited_once_with()
             self.assertIsNone(app.state.http_client)
 
         self.assertEqual(factory.call_args_list, [
@@ -286,27 +350,28 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         resolved_clients = []
 
         @app.get("/test/agent")
-        def consume(
+        async def consume(
             agent: Annotated[Agent, Depends(get_opencode_agent)],
             client: Annotated[OpenCodeClient, Depends(get_opencode_client)],
         ) -> dict:
             resolved_agents.append(agent)
             resolved_clients.append(client)
-            return {}
+            result = AnswerResult("Q1", AnswerStatus.NO_MATCH)
+            return {"conclusion": await agent.generate(result, AgentContext("固定題文"))}
 
         with (
             patch.object(providers, "OpenCodeClient", wraps=OpenCodeClient) as make_client,
             patch.object(providers, "OpenCodeAgent", wraps=OpenCodeAgent) as make_agent,
-            patch.object(OpenCodeClient, "answer_once") as answer_once,
+            patch.object(OpenCodeClient, "answer_once", return_value=_CONCLUSION) as answer_once,
             TestClient(app) as test_client,
         ):
-            self.assertEqual(test_client.get("/test/agent").status_code, 200)
+            self.assertEqual(test_client.get("/test/agent").json(), {"conclusion": _CONCLUSION})
             pool = app.state.http_client
             self.assertEqual(str(pool.base_url), config.base_url)
             make_client.assert_called_once_with(client=pool, model=replacement.model)
             make_agent.assert_called_once_with(client=resolved_clients[0])
             self.assertIsInstance(resolved_agents[0], OpenCodeAgent)
-            answer_once.assert_not_called()
+            answer_once.assert_awaited_once()
 
     def test_agent_override_skips_the_opencode_client_provider(self) -> None:
         app = _make_app()
@@ -329,7 +394,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         app = _make_app()
 
         @app.get("/test/pool")
-        def consume_http(_: Annotated[httpx.Client, Depends(get_http_client)]) -> dict:
+        def consume_http(_: Annotated[httpx.AsyncClient, Depends(get_http_client)]) -> dict:
             self.fail("The HTTP client must not reach the consumer outside the app lifespan.")
 
         client = TestClient(app)
@@ -350,11 +415,11 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             return {}
 
         with (
-            patch.object(httpx.Client, "send") as send,
+            patch.object(httpx.AsyncClient, "send") as send,
             patch.object(providers, "streamable_http_client") as mcp_transport,
             TestClient(app),
         ):
-            send.assert_not_called()
+            send.assert_not_awaited()
             mcp_transport.assert_not_called()
 
         with TestClient(app) as client:
