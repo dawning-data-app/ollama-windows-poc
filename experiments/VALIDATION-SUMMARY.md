@@ -302,6 +302,21 @@ PR #27 於 2026-12-04 15:43:54（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #28 於 2026-12-04 16:36:37（UTC+8）合併至 `main` 並關閉，合併提交為 `5cfdd2b`，驗收 tag 為 `viya-cron-match-rows-artifact-v0.1.0`。 [PR #28](https://github.com/dawning-data-app/ollama-windows-poc/pull/28)
 
+## SAS Viya Cron Windows LLM HTTP API 必填組裝
+
+`bootstrap_app` 在呼叫時從 `VIYA_WINDOWS_LLM_API_TOKEN` 讀取入站 token，連同呼叫端提供的 OpenCode 和 MCP 設定傳給 `create_app`。工廠集中驗證三個必填參數。MCP 出站認證使用 `mcp_config.token`。 [HTTP API 組裝工作契約](../poc/viya-cron/README.md#http-api-組裝的-python-implementation-工作契約)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 組裝、設定與憑證 | 通過。測試涵蓋環境讀取時機、缺少及無效參數、OpenCode 設定驗證，並以不同的合成 token 檢查入站與出站分流。 |
+| HTTP 契約與資源生命週期 | 通過。以 Uvicorn loopback 驗證 Q1 Bearer 認證及回應，並核對 provider 覆寫、OpenCode pool 的 lifespan，以及 MCP session 的請求級清理。 [HTTP 測試程式](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+| 鎖檔與離線回歸 | 通過。合併提交 `af5e814` 的 `uv lock --offline --check`、22 項 HTTP 定向測試及 166 項完整離線回歸全數通過。 |
+| Codex Code Review | 已審查功能提交 `833b492`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/29#issuecomment-7406192542) |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線回歸。實機 OpenCode、正式 CAS 與真實 Q1 processor 接線留待另外驗收。
+
+PR #29 於 2026-12-04 16:40:41（UTC+8）合併至 `main` 並關閉，合併提交為 `af5e814`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.3.0`。 [PR #29](https://github.com/dawning-data-app/ollama-windows-poc/pull/29) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-windows-llm-http-api-v0.3.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
