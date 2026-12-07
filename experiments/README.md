@@ -74,3 +74,5 @@ PR #31 已將 Windows LLM HTTP API 的答案路由、Bearer 驗證與 app 組裝
 PR #32 已將 OpenCode ContextBuilder 合併至 `main`。容量足夠時以計數用的原字串產出 text part，容量不足時從 `ArtifactRef` 產出 `file://` file part。合併提交 `a40d5f3` 的鎖檔檢查及 174 項離線回歸均通過，標記為 `viya-cron-context-builder-v0.1.0`。 [ContextBuilder 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-contextbuilder) · [PR #32](https://github.com/dawning-data-app/ollama-windows-poc/pull/32)
 
 PR #33 已將 CAS 命中列的單次 JSON 編碼與暫存交付合併至 `main`。呼叫端以相同原文計數並判定容量，Strategy 依判定交付原字串或位元組一致的 UTF-8 `.json` 暫存引用。合併提交 `d18c37e` 的鎖檔檢查、14 項定向測試及 188 項完整離線回歸均通過，標記為 `viya-cron-match-rows-json-v0.1.0`。 [JSON 交付驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-cas-命中列-json-交付) · [PR #33](https://github.com/dawning-data-app/ollama-windows-poc/pull/33)
+
+PR #35 已將 Viya 端的 Windows LLM HTTP Client 合併至 `main`。呼叫端注入自行管理的 HTTPX Client，並從 Q1 成功回應讀取必填的作答狀態。合併提交 `5e9bab1` 的鎖檔檢查及 197 項離線測試全數通過，標記為 `viya-cron-http-client-v0.1.0`。正式 FastAPI 回應的作答狀態欄位待接線。 [HTTP Client 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-http-client) · [PR #35](https://github.com/dawning-data-app/ollama-windows-poc/pull/35)
