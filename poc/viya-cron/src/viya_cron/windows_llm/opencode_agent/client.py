@@ -7,6 +7,9 @@ import re
 import httpx
 from anyio import CancelScope
 from anyio.lowlevel import checkpoint_if_cancelled
+from pydantic import ValidationError
+
+from .schema import AgentResponseSchema
 
 _CLEANUP_TIMEOUT = 5.0
 _REQUEST_FAILURE = "The OpenCode request or JSON response failed."
@@ -37,8 +40,8 @@ class OpenCodeClient:
         self._model = {"providerID": provider_id, "modelID": model_id}
 
     async def answer_once(
-        self, *, title: str, agent: str, system: str, facts: dict[str, object]
-    ) -> str:
+        self, *, title: str, agent: str, facts: dict[str, object]
+    ) -> AgentResponseSchema:
         """Return a validated answer after OpenCode confirms session deletion."""
         try:
             session_id = await self._create_session(title=title)
@@ -47,7 +50,7 @@ class OpenCodeClient:
             raise
 
         try:
-            answer = await self._send_message(session_id, agent=agent, system=system, facts=facts)
+            answer = await self._send_message(session_id, agent=agent, facts=facts)
         except (Exception, asyncio.CancelledError) as exc:
             await self._finish_session(session_id, failure=exc)
             raise
@@ -107,8 +110,8 @@ class OpenCodeClient:
         return session_id
 
     async def _send_message(
-        self, session_id: str, *, agent: str, system: str, facts: dict[str, object]
-    ) -> str:
+        self, session_id: str, *, agent: str, facts: dict[str, object]
+    ) -> AgentResponseSchema:
         try:
             text = json.dumps(facts, ensure_ascii=False)
         except (TypeError, ValueError) as exc:
@@ -120,11 +123,11 @@ class OpenCodeClient:
             json={
                 "agent": agent,
                 "model": self._model,
-                "system": system,
+                "format": {"type": "json_schema", "schema": AgentResponseSchema.model_json_schema()},
                 "parts": [{"type": "text", "text": text}],
             },
         )
-        return self._answer_text(reply, session_id, agent)
+        return self._structured_answer(reply, session_id, agent)
 
     async def _request_json(self, method: str, path: str, **kwargs) -> object:
         try:
@@ -147,7 +150,7 @@ class OpenCodeClient:
         if ended is not True:
             raise _OpenCodeClientError(f"OpenCode did not confirm {action} of the session.")
 
-    def _answer_text(self, reply: object, session_id: str, agent: str) -> str:
+    def _structured_answer(self, reply: object, session_id: str, agent: str) -> AgentResponseSchema:
         if not isinstance(reply, dict):
             raise _OpenCodeClientError("OpenCode returned an invalid answer.")
         info, parts = reply.get("info"), reply.get("parts")
@@ -163,19 +166,15 @@ class OpenCodeClient:
         ):
             raise _OpenCodeClientError("OpenCode returned an unexpected or incomplete assistant answer.")
 
-        text_parts: list[str] = []
         for part in parts:
             if not isinstance(part, dict) or not isinstance(part.get("type"), str):
                 raise _OpenCodeClientError("OpenCode returned an invalid answer part.")
-            if part["type"] == "tool":
+            if part["type"] == "tool" and part.get("tool") != "StructuredOutput":
                 raise _OpenCodeClientError("OpenCode returned an unexpected tool call.")
-            if part["type"] == "text":
-                text = part.get("text")
-                if not isinstance(text, str):
-                    raise _OpenCodeClientError("OpenCode returned invalid answer text.")
-                if text.strip():
-                    text_parts.append(text)
+            if part["type"] == "text" and not isinstance(part.get("text"), str):
+                raise _OpenCodeClientError("OpenCode returned invalid answer text.")
 
-        if not text_parts:
-            raise _OpenCodeClientError("OpenCode returned no answer text.")
-        return "\n".join(text_parts).strip()
+        try:
+            return AgentResponseSchema.model_validate(info.get("structured"))
+        except ValidationError as exc:
+            raise _OpenCodeClientError("OpenCode returned an invalid structured answer.") from exc

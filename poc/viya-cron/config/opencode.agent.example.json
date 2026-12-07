@@ -10,7 +10,7 @@
       "models": {
         "qwen3.5:9b": {
           "name": "Qwen 3.5 9B",
-          "tool_call": false,
+          "tool_call": true,
           "temperature": true,
           "options": {
             "reasoningEffort": "none"
@@ -23,15 +23,6 @@
   "model": "ollama/qwen3.5:9b",
   "small_model": "ollama/qwen3.5:9b",
   "default_agent": "viya-cron-answer",
-  "agent": {
-    "viya-cron-answer": {
-      "description": "Turn a Viya Cron answer result into Traditional Chinese",
-      "mode": "primary",
-      "temperature": 0,
-      "prompt": "你是文字轉述助手。",
-      "permission": {"*": "deny"}
-    }
-  },
   "permission": {"*": "deny"},
   "mcp": {},
   "share": "disabled",

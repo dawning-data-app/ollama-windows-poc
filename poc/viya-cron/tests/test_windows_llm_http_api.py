@@ -21,6 +21,7 @@ from viya_cron.windows_llm.answer_pipeline import AnswerReason, AnswerResult, An
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
+from viya_cron.windows_llm.opencode_agent.schema import AgentResponseSchema
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
@@ -287,6 +288,58 @@ class WindowsLLMHTTPTests(unittest.TestCase):
                     None if expected_reason is AnswerReason.QUERY_FAILED else AnswerSource(_CASLIB, _TABLE)
                 ))
 
+    def test_q1_preserves_domain_no_match_and_maps_structured_generation_failures(self) -> None:
+        self.session.call_tool.return_value = CallToolResult(
+            content=[], structuredContent=_LOOKUP | {"matched_rows": []}
+        )
+        del self.app.dependency_overrides[get_opencode_agent]
+        cases = (
+            ("answered", {"state": "answered", "answer": "查無資料。"}),
+            ("no_answer", {"state": "no_answer", "answer": None}),
+            ("invalid", {"state": "answered", "answer": None}),
+            ("timeout", None),
+        )
+        for outcome, structured in cases:
+            with self.subTest(outcome=outcome):
+                calls = []
+
+                def respond(request: httpx.Request) -> httpx.Response:
+                    path = request.url.path
+                    calls.append((request.method, path))
+                    if path == "/session":
+                        return httpx.Response(200, json={"id": "q1"})
+                    if path.endswith("/message"):
+                        if outcome == "timeout":
+                            raise httpx.ReadTimeout("synthetic OpenCode timeout", request=request)
+                        return httpx.Response(200, json={
+                            "info": {
+                                "role": "assistant", "sessionID": "q1", "agent": "viya-cron-answer",
+                                "providerID": "ollama", "modelID": "test", "structured": structured,
+                            },
+                            "parts": [{"type": "tool", "tool": "StructuredOutput"}],
+                        })
+                    return httpx.Response(200, json=True)
+
+                outbound = httpx.AsyncClient(
+                    base_url=_OPENCODE_CLIENT_CONFIG.base_url, transport=httpx.MockTransport(respond)
+                )
+                self.addCleanup(self.client.portal.call, outbound.aclose)
+                self.app.dependency_overrides[get_http_client] = lambda: outbound
+                response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+
+                if outcome == "answered":
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json(), {
+                        "question_id": "Q1", "conclusion": "查無資料。", "answer_state": "NoMatch",
+                    })
+                else:
+                    self.assertEqual(response.status_code, 500)
+                    self.assertEqual(response.json(), {"detail": "internal_error"})
+                expected = [("POST", "/session"), ("POST", "/session/q1/message")]
+                if outcome == "timeout":
+                    expected.append(("POST", "/session/q1/abort"))
+                self.assertEqual(calls, [*expected, ("DELETE", "/session/q1")])
+
     def test_mcp_tool_error_is_indeterminate(self) -> None:
         self.session.call_tool.return_value = CallToolResult(content=[], isError=True)
 
@@ -390,8 +443,9 @@ class WindowsLLMAsyncResourceTests(unittest.IsolatedAsyncioTestCase):
                     "info": {
                         "role": "assistant", "sessionID": session, "agent": "viya-cron-answer",
                         "providerID": "ollama", "modelID": "test",
+                        "structured": {"state": "answered", "answer": _CONCLUSION},
                     },
-                    "parts": [{"type": "text", "text": _CONCLUSION}],
+                    "parts": [{"type": "tool", "tool": "StructuredOutput"}],
                 })
             return httpx.Response(200, json=True)
 
@@ -499,7 +553,10 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
         with (
             patch.object(providers, "OpenCodeClient", wraps=OpenCodeClient) as make_client,
             patch.object(providers, "OpenCodeAgent", wraps=OpenCodeAgent) as make_agent,
-            patch.object(OpenCodeClient, "answer_once", return_value=_CONCLUSION) as answer_once,
+            patch.object(
+                OpenCodeClient, "answer_once",
+                return_value=AgentResponseSchema(state="answered", answer=_CONCLUSION),
+            ) as answer_once,
             TestClient(app) as test_client,
         ):
             self.assertEqual(test_client.get("/test/agent").json(), {"conclusion": _CONCLUSION})

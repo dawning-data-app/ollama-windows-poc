@@ -422,7 +422,9 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 使用 OpenCode v1.19.5 的本機 Server API。呼叫端提供 `AnswerPipeline` 的結果與對應的固定題文，
 `OpenCodeAgent` 將它們轉成自然的繁體中文，原有的 `AnswerResult` 仍可供呼叫端核對來源。
-本題目的 OpenCode 設定停用工具與 MCP，模型只收到題文、題號、狀態、答案與判定原因。
+固定作答規則由 OpenCode 載入 `viya-cron-answer` Agent Markdown。Python Client 傳送題文、題號、
+判定狀態、答案與原因，並透過原生 `json_schema` 要求 `state` 和 `answer`。模型使用
+`StructuredOutput` 提交結果，其餘工具權限維持拒絕，MCP 在此 Server 維持停用。
 
 ### 啟動專用 OpenCode
 
@@ -433,6 +435,7 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 viya_opencode_dir=$(mktemp -d)
 mkdir -p "$viya_opencode_dir/workspace"
 cp config/opencode.agent.example.json "$viya_opencode_dir/workspace/opencode.json"
+cp -R config/.opencode "$viya_opencode_dir/workspace/"
 
 (
   cd "$viya_opencode_dir/workspace" || exit 1
@@ -446,9 +449,28 @@ cp config/opencode.agent.example.json "$viya_opencode_dir/workspace/opencode.jso
 )
 ```
 
-Windows 可在獨立 PowerShell 視窗用 `$env:名稱` 設定相同環境變數，切換至存放
-`opencode.json` 的專用目錄後執行同一行 `opencode serve`。若調整 Ollama 模型，設定範例與
-Python 呼叫須使用同一個 `ollama/<model>`。
+Windows 可在獨立 PowerShell 視窗從 `poc/viya-cron/` 執行：
+
+```powershell
+$viyaOpenCodeDir = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+$viyaWorkspace = Join-Path $viyaOpenCodeDir 'workspace'
+New-Item -ItemType Directory -Path $viyaWorkspace | Out-Null
+Copy-Item config/opencode.agent.example.json (Join-Path $viyaWorkspace 'opencode.json')
+Copy-Item -Recurse config/.opencode (Join-Path $viyaWorkspace '.opencode')
+$env:XDG_CONFIG_HOME = Join-Path $viyaOpenCodeDir 'config'
+$env:XDG_DATA_HOME = Join-Path $viyaOpenCodeDir 'data'
+$env:XDG_STATE_HOME = Join-Path $viyaOpenCodeDir 'state'
+$env:XDG_CACHE_HOME = Join-Path $viyaOpenCodeDir 'cache'
+$env:OPENCODE_DISABLE_DEFAULT_PLUGINS = 'true'
+$env:OPENCODE_DISABLE_MODELS_FETCH = 'true'
+$env:VIYA_CRON_OLLAMA_BASE_URL = 'http://127.0.0.1:11434/v1'
+Set-Location $viyaWorkspace
+opencode serve --hostname 127.0.0.1 --port 4096
+```
+
+專用目錄內的 Agent 路徑為 `.opencode/agents/viya-cron-answer.md`。Python Client 連線至
+`http://127.0.0.1:4096`。若調整 Ollama 模型，設定範例與 Python 呼叫須使用同一個
+`ollama/<model>`。
 
 ### 從 Pipeline 生成繁中回答
 
@@ -482,6 +504,45 @@ async def generate_answer(pipeline: AnswerPipeline, question_id: str) -> tuple[A
 Client 先嘗試中止再刪除。中止與刪除各限 5 秒。即使等候清理時再次取消，仍等待同一次清理收束。
 已開始刪除時沿用該次刪除。成功回答要等刪除確認後才回傳。Agent 將 Client 錯誤轉譯為
 `AgentGenerationError`，保留原始原因與清理註記。取消在清理後繼續傳遞。
+
+### 驗證 Q1 結構化作答
+
+啟動專用 Server 與本機 Ollama 後，從 `poc/viya-cron/` 以
+`PYTHONPATH=src uv run --locked python` 執行下列合成資料範例。驗證結果包含原有廠商、活動
+與日期，並確認專用 Server 的作答 session 已刪除。
+
+```python
+import asyncio
+import httpx
+
+from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
+from viya_cron.windows_llm.agent import AgentContext
+from viya_cron.windows_llm.answer_pipeline import AnswerResult, AnswerStatus, RentalAnswer
+from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
+from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
+
+
+async def verify_q1():
+    question = next(item for item in QUESTION_PROMPTS if item.question_id == "Q1")
+    result = AnswerResult(
+        "Q1", AnswerStatus.ANSWERED, RentalAnswer("合成廠商", "演唱會", "2026-01-01", "2026-01-02")
+    )
+    async with httpx.AsyncClient(
+        base_url="http://127.0.0.1:4096", timeout=120.0, trust_env=False
+    ) as http:
+        agent = OpenCodeAgent(client=OpenCodeClient(client=http, model="ollama/qwen3.5:9b"))
+        answer = await agent.generate(result, AgentContext(question.text))
+        assert all(value in answer for value in ("合成廠商", "演唱會", "2026-01-01", "2026-01-02")), answer
+        assert (await http.get("/session")).raise_for_status().json() == []
+        print(answer)
+
+
+asyncio.run(verify_q1())
+```
+
+內部 `answered` 必須搭配非空白答案，`no_answer` 必須搭配 `null`。Q1 的對外
+`answer_state` 由查詢判定提供，例如 Agent 可成功轉述 `NoMatch`。若 Agent 明確回報
+`no_answer` 或回應驗證失敗，Q1 沿用缺少必要結論時的 `500 internal_error`。
 
 ### Q1 HTTP 作答的 `python-implementation` 工作契約
 

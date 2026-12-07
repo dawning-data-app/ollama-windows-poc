@@ -29,6 +29,7 @@ from viya_cron.windows_llm.answer_pipeline import (
 )
 from viya_cron.windows_llm.opencode_agent import AgentGenerationError, OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
+from viya_cron.windows_llm.opencode_agent.schema import AgentResponseSchema
 
 _SESSION = "/session/ses_example"
 _QUESTION = AgentContext("請問這幾天有租用紀錄嗎？")
@@ -44,11 +45,11 @@ def assistant_reply(**changes):
             "agent": "viya-cron-answer",
             "providerID": "ollama",
             "modelID": "qwen-test",
+            "structured": {"state": "answered", "answer": " 這幾天沒有資料。\n可租性仍待確認。 "},
         },
         "parts": [
             {"type": "reasoning", "text": "hidden"},
-            {"type": "text", "text": "這幾天沒有資料。"},
-            {"type": "text", "text": "可租性仍待確認。"},
+            {"type": "tool", "tool": "StructuredOutput", "state": {"status": "completed"}},
         ],
     }
     reply.update(changes)
@@ -102,7 +103,9 @@ assert OpenCodeAgent is agent.OpenCodeAgent
 
     async def test_agent_passes_facts_to_injected_client_in_one_call(self):
         client = Mock(spec=OpenCodeClient)
-        client.answer_once.return_value = "這幾天沒有資料。"
+        client.answer_once.return_value = AgentResponseSchema(
+            state="answered", answer="這幾天沒有資料。"
+        )
 
         agent = OpenCodeAgent(client=client)
 
@@ -142,7 +145,10 @@ assert OpenCodeAgent is agent.OpenCodeAgent
                 self.assertEqual(await agent.generate(result, _QUESTION), "這幾天沒有資料。\n可租性仍待確認。")
                 self.assert_calls(requests, _SUCCESS)
                 body = json.loads(requests[1].content)
-                self.assertIn("繁體中文", body["system"])
+                self.assertNotIn("system", body)
+                self.assertEqual(body["format"]["type"], "json_schema")
+                self.assertEqual(body["format"]["schema"], AgentResponseSchema.model_json_schema())
+                self.assertCountEqual(body["format"]["schema"]["required"], ["state", "answer"])
                 self.assertEqual(body["agent"], "viya-cron-answer")
                 self.assertEqual(body["model"], {"providerID": "ollama", "modelID": "qwen-test"})
                 self.assertEqual(body["parts"][0]["type"], "text")
@@ -239,10 +245,26 @@ assert OpenCodeAgent is agent.OpenCodeAgent
             httpx.Response(307, headers={"Location": "/different"}),
             httpx.Response(200, content=b"not JSON"),
             httpx.Response(200, json=assistant_reply(info={})),
-            httpx.Response(200, json=assistant_reply(parts=[{"type": "text", "text": "  "}])),
             httpx.Response(200, json=assistant_reply(parts=[{"type": "text", "text": 10}])),
             httpx.Response(200, json=assistant_reply(parts=[{"type": "tool"}])),
         ]
+        plain_text = assistant_reply(parts=[{"type": "text", "text": "這幾天沒有資料。"}])
+        del plain_text["info"]["structured"]
+        responses.append(httpx.Response(200, json=plain_text))
+        for structured in (
+            None,
+            {},
+            {"state": "answered"},
+            {"answer": "這幾天沒有資料。"},
+            {"state": "unknown", "answer": None},
+            {"state": "answered", "answer": 10},
+            {"state": "answered", "answer": None},
+            {"state": "answered", "answer": "  \n "},
+            {"state": "no_answer", "answer": "這幾天沒有資料。"},
+        ):
+            reply = assistant_reply()
+            reply["info"]["structured"] = structured
+            responses.append(httpx.Response(200, json=reply))
         for changes in (
             {"agent": "different"}, {"modelID": "different"}, {"sessionID": "ses_other"},
             {"error": {"name": "ProviderAuthError"}}, {"finish": "length"},
@@ -258,6 +280,23 @@ assert OpenCodeAgent is agent.OpenCodeAgent
                     await agent.generate(_RESULT, _QUESTION)
                 self.assert_calls(requests, _SUCCESS)
                 self.assertFalse(client.is_closed)
+
+    async def test_no_answer_reaches_the_caller_after_session_cleanup(self):
+        reply = assistant_reply()
+        reply["info"]["structured"] = {"state": "no_answer", "answer": None}
+
+        def respond(_request):
+            return httpx.Response(200, json=reply)
+
+        agent, http, requests = self.make_agent(message=respond)
+        client = OpenCodeClient(client=http, model="ollama/qwen-test")
+        result = await client.answer_once(title="test", agent="viya-cron-answer", facts={})
+        self.assertEqual(result, AgentResponseSchema(state="no_answer", answer=None))
+        self.assert_calls(requests, _SUCCESS)
+
+        with self.assertRaisesRegex(AgentGenerationError, "agent reported no answer"):
+            await agent.generate(_RESULT, _QUESTION)
+        self.assert_calls(requests, _SUCCESS * 2)
 
     async def test_timeout_aborts_then_deletes_and_preserves_timeout_on_cleanup_errors(self):
         def time_out(request):
