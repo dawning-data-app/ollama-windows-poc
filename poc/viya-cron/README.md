@@ -14,7 +14,7 @@ uv run --locked python --version
 
 ## 後續程式目錄
 
-以下目錄供 `python-implementation` 使用。`viya_job/` 已提供固定題庫、Windows LLM HTTP Client 與結果 Writer，排程入口留待後續接線，測試放在 `tests/`。
+以下目錄供 `python-implementation` 使用。`viya_job/` 提供固定題庫、Windows LLM HTTP Client、同步批次入口與結果 Writer。排程入口留待後續接線，測試放在 `tests/`。
 
 ```text
 src/viya_cron/
@@ -31,6 +31,7 @@ src/viya_cron/
 │       ├── gateway.py
 │       └── protocols.py
 ├── viya_job/
+│   ├── batch_runner.py
 │   ├── config.py
 │   ├── question_prompts.py
 │   ├── windows_llm_client.py
@@ -163,6 +164,73 @@ Client 會回報 `WindowsLLMClientError`。Windows LLM 的 Q1 成功回應使用
 使用合成 CAS 資料與 OpenCode 替身，並從 Viya Client 核對實際回傳的三欄。
 
 ```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
+
+## Viya Job 同步六題批次
+
+| 欄位 | `python-implementation` topic 邊界 |
+| --- | --- |
+| `In-Scope` | `run_batch` 入口、批次協調、單題處理、繁中狀態映射、批次寫入協定、六題摘要與本機替身驗收。 |
+| `Out-Of-Scope` | Windows API 六題接線、新 CAS Gateway、正式建表與 promote、跨 session 讀回、排程部署。 |
+| `ReadOnly` | 既有題庫、Windows LLM Client 與設定、CAS Writer 與 Gateway、Windows 路由及 HTTP 契約、`pyproject.toml`、`uv.lock`。 |
+| `Written` | `src/viya_cron/viya_job/batch_runner.py`、`tests/test_viya_job_batch_runner.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | `README.md` 的工作契約、本機用法及驗收命令。 |
+| `Goal` | 一次執行可核對 Q1–Q6 各題的結果，以及哪些資料已獲寫入替身確認。 |
+| `Non-Goal` | 平行或背景作答、重試、去重、重跑及通用排程框架。 |
+| `TestCase` | 六題全合法、部分題目失敗、零筆合法結果、寫入遭拒及完整離線回歸。 |
+
+`run_batch(client, writer)` 由呼叫端提供同步 Client 與符合 `BatchWriter` 協定的寫入端。
+`BatchRunner` 逐題協調，`QuestionRunner` 沿用 `WindowsLLMClient` 呼叫及驗證，並透過
+`AnswerStateMapper` 轉換狀態。API 的合法 `Failed` 會產生「作答失敗」結果列。HTTP 或回應驗證
+失敗的題目會留下錯誤摘要，後續題照常處理。
+
+六題處理完後，合法列共用交付前取得的 UTC 時間。寫入一次成功返回時摘要為 `accepted`，
+所有合法題皆已確認交付。寫入端以 `BatchWriteError` 回報交付未獲確認，摘要為 `failed`。
+零筆合法列時摘要為 `skipped`。三種摘要均保留六題紀錄。
+
+從 `poc/viya-cron/` 以 `PYTHONPATH=src uv run --offline --locked python` 執行下列範例。
+HTTP 替身提供六個合法回應，記錄式寫入替身保留收到的批次。
+
+```python
+import json
+
+import httpx
+
+from viya_cron.viya_job.batch_runner import ResultRow, run_batch
+from viya_cron.viya_job.config import WindowsLLMClientConfig
+from viya_cron.viya_job.windows_llm_client import WindowsLLMClient
+
+
+def answer(request: httpx.Request) -> httpx.Response:
+    question_id = json.loads(request.content)["question_id"]
+    return httpx.Response(200, json={
+        "question_id": question_id,
+        "conclusion": f"{question_id} 的本機驗收結論。",
+        "answer_state": "Answered",
+    })
+
+
+class RecordingWriter:
+    def __init__(self) -> None:
+        self.batches: list[tuple[ResultRow, ...]] = []
+
+    def write_batch(self, rows: tuple[ResultRow, ...]) -> None:
+        self.batches.append(rows)
+
+
+config = WindowsLLMClientConfig("https://windows.example.test", "synthetic-token")
+writer = RecordingWriter()
+with httpx.Client(transport=httpx.MockTransport(answer), trust_env=False) as http_client:
+    summary = run_batch(WindowsLLMClient(config, http_client=http_client), writer)
+
+print(summary.delivery_status, [question.question_id for question in summary.questions])
+print("批次數", len(writer.batches), "結果列數", len(writer.batches[0]))
+```
+
+```sh
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -p test_viya_job_batch_runner.py -v
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ```
 
