@@ -422,19 +422,19 @@ Q1 指向 `TAIPEI_ARENA_202601_V2`，固定 caslib 與可讀表由 MCP server �
 
 ### Q1 非同步 HTTP 接線的 `python-implementation` 工作契約
 
-Viya Client 經 `POST /v1/answers` 呼叫 Q1。Windows LLM 以 `TAIPEI_ARENA_202601_V2` 和 `2026Energy演唱會` 呼叫具名 MCP 查詢，共用既有 Q1 判定，再等待 OpenCode 產文及清理。MCP 管理核准表與 `caslib`，Windows LLM 核對表名並採用回傳來源。替身往返可先驗收，真實往返使用合成六欄表並依賴具名 MCP topic。
+Viya Client 經 `POST /v1/answers` 呼叫 Q1。路由等待共用的 `QuestionProcessor.run(question_id)`，由 `get_question_processor` 註冊 Q1 作答服務。未註冊題號回 `422`。Windows LLM 以 `TAIPEI_ARENA_202601_V2` 和 `2026Energy演唱會` 呼叫具名 MCP 查詢，共用既有 Q1 判定，再等待 OpenCode 產文及清理。MCP 管理核准表與 `caslib`，Windows LLM 核對表名並採用回傳來源。替身往返可先驗收，真實往返使用合成六欄表並依賴具名 MCP topic。
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
-| `In-Scope` | 固定 Q1 定義、非同步 MCP 查表、共用判定、OpenCode 產文、正式 FastAPI 接線、三欄契約及本機驗收。 |
+| `In-Scope` | 非同步題號分派與 Q1 註冊、固定 Q1 定義、具名 MCP 查表、共用判定、OpenCode 產文、三欄契約及本機驗收。 |
 | `Out-Of-Scope` | MCP Server 具名工具與授權、動態選表、Q2–Q6 HTTP 接線、提示詞改版、CAS 回寫、正式 CAS 資料驗收、排程、跨主機 HTTPS 與部署。 |
 | `ReadOnly` | 固定題庫、Viya Client、同步 `MCPTableProbe` 與 `AnswerPipeline`、OpenCode Agent 與 Client、MCP Server、CAS 整合及依賴鎖定。 |
-| `Written` | Windows LLM 的 `async_mcp_table_probe.py` 與 `questions/q1/async_answer.py`。 |
+| `Written` | Windows LLM 的 `question_processor.py`、`async_mcp_table_probe.py` 與 `questions/q1/async_answer.py`。 |
 | `Deleted` | 無。 |
 | `Modify` | Q1 handler、HTTP router、套件匯出、resource providers、HTTP 契約、兩支 HTTP／Viya Client 測試及本頁。 |
 | `Goal` | Viya Cron 在同一次 HTTP 回應取得原題號、非空白繁中結論與 `Answered`、`NoMatch` 或 `Indeterminate`。 |
 | `Non-Goal` | 通用問答、批次作答、背景作業、資料遷移及 MatchRows artifact。 |
-| `TestCase` | 三種狀態、具名查詢參數與來源、MCP 失敗、OpenCode 失敗、無效請求零下游呼叫、替身往返、同步回歸及真實服務往返。 |
+| `TestCase` | 三種狀態、具名查詢參數與來源、MCP 與 OpenCode 失敗、無效或未註冊題號零下游呼叫、同一路由注入 Q2 替身、同步回歸及真實服務往返。 |
 
 ### OpenCode Agent 的 `python-implementation` 工作契約
 

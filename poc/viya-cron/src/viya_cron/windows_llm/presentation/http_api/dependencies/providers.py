@@ -13,9 +13,11 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from viya_cron.windows_llm.agent import Agent
+from viya_cron.windows_llm.answer_pipeline import QuestionId
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
+from viya_cron.windows_llm.question_processor import QuestionProcessor
 from viya_cron.windows_llm.questions.q1.async_answer import Q1AnswerService
 
 from .config import (
@@ -71,9 +73,10 @@ async def get_mcp_session(
         yield session
 
 
-def get_q1_answer_service(
+def get_question_processor(
     config: Annotated[MCPClientConfig, Depends(get_mcp_client_config)],
     agent: Annotated[Agent, Depends(get_opencode_agent)],
-) -> Q1AnswerService:
+) -> QuestionProcessor:
     probe = AsyncMCPTableProbe(open_session=partial(open_mcp_session, config), timeout=config.timeout)
-    return Q1AnswerService(probe, agent)
+    q1 = Q1AnswerService(probe, agent)
+    return QuestionProcessor({QuestionId.Q1.value: q1.answer})

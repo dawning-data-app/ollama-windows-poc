@@ -24,7 +24,9 @@ from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
+    QuestionProcessor,
     create_app,
+    get_question_processor,
 )
 from viya_cron.windows_llm.presentation.http_api import app as http_api_app
 from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
@@ -198,7 +200,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
     def test_invalid_requests_do_not_connect_or_generate(self) -> None:
         with patch.object(providers, "open_mcp_session") as connect:
-            for body in ({}, {"question_id": "Q2"}, {"question_id": "Q1", "extra": True}):
+            for body in ({}, {"question_id": 2}, {"question_id": "Q1", "extra": True}):
                 with self.subTest(body=body):
                     response = self.client.post(_PATH, headers=_HEADERS, json=body)
                     self.assertEqual(response.status_code, 422)
@@ -210,6 +212,41 @@ class WindowsLLMHTTPTests(unittest.TestCase):
             self.assertEqual(response.json(), {"detail": "invalid_request"})
             connect.assert_not_called()
         self.agent.generate.assert_not_awaited()
+
+    def test_unregistered_question_fails_without_downstream_calls(self) -> None:
+        with patch.object(providers, "open_mcp_session") as connect:
+            response = self.client.post(_PATH, headers=_HEADERS, json={"question_id": "Q2"})
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.json(), {"detail": "invalid_request"})
+        connect.assert_not_called()
+        self.agent.generate.assert_not_awaited()
+
+    def test_same_route_dispatches_to_an_injected_q2_service(self) -> None:
+        conclusion = "查無符合條件的羽球賽租用紀錄。"
+        q2 = AsyncMock(return_value=(AnswerResult("Q2", AnswerStatus.NO_MATCH), conclusion))
+        self.app.dependency_overrides[get_question_processor] = lambda: QuestionProcessor({"Q2": q2})
+
+        response = self.client.post(_PATH, headers=_HEADERS, json={"question_id": "Q2"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            "question_id": "Q2",
+            "conclusion": conclusion,
+            "answer_state": "NoMatch",
+        })
+        q2.assert_awaited_once_with()
+        self.session.call_tool.assert_not_awaited()
+        self.agent.generate.assert_not_awaited()
+
+    def test_mismatched_processor_result_is_masked(self) -> None:
+        q1 = AsyncMock(return_value=(AnswerResult("Q2", AnswerStatus.NO_MATCH), _CONCLUSION))
+        self.app.dependency_overrides[get_question_processor] = lambda: QuestionProcessor({"Q1": q1})
+
+        response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "internal_error"})
 
     def test_lookup_outcomes_preserve_source_and_domain_reason(self) -> None:
         for name, response_payload, expected_state, expected_reason in (
