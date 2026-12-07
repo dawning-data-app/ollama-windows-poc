@@ -4,15 +4,16 @@ import asyncio
 import socket
 import unittest
 from collections.abc import Callable
-from contextlib import asynccontextmanager
-from unittest.mock import Mock, patch
+from contextlib import nullcontext
+from unittest.mock import Mock
 
 import httpx
 import uvicorn
 from fastapi import Request
-from mcp import ClientSession
-from mcp.types import CallToolResult
+from pandas import DataFrame
+from swat.cas.results import CASResults
 
+from viya_cron.integration.connection.protocols import ConnectionProvider
 from viya_cron.viya_job.config import WindowsLLMClientConfig
 from viya_cron.viya_job.windows_llm_client import (
     AnswerState,
@@ -21,12 +22,14 @@ from viya_cron.viya_job.windows_llm_client import (
     WindowsLLMClientError,
 )
 from viya_cron.windows_llm.agent import Agent
+from viya_cron.windows_llm.answer_pipeline import AnswerSource
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
     create_app,
 )
-from viya_cron.windows_llm.presentation.http_api.dependencies import get_opencode_agent, providers
+from viya_cron.windows_llm.presentation.http_api.dependencies import get_opencode_agent
+from viya_cron.windows_llm.presentation.mcp_server import create_server
 
 
 _TOKEN = "synthetic-windows-api-token"
@@ -165,27 +168,9 @@ class WindowsLLMClientTransportTests(unittest.TestCase):
 
 
 class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
-    async def test_q1_wire_contract_with_an_injected_client(self) -> None:
-        app = create_app(
-            api_token=_TOKEN,
-            opencode_client_config=OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test"),
-            mcp_client_config=MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token"),
-        )
-        agent = Mock(spec=Agent)
-        session = Mock(spec=ClientSession)
-        app.dependency_overrides[get_opencode_agent] = lambda: agent
-        received = []
-
-        @asynccontextmanager
-        async def open_session(_config):
-            yield session
-
-        self.enterContext(patch.object(providers, "open_mcp_session", open_session))
-        answers = {
-            AnswerState.ANSWERED: _CONCLUSION,
-            AnswerState.NO_MATCH: "查無符合條件的資料。",
-            AnswerState.INDETERMINATE: "資料不足，無法判定。",
-        }
+    async def test_q1_wire_contract_over_http_and_named_mcp(self) -> None:
+        caslib = "Synthetic"
+        table_name = "TAIPEI_ARENA_202601_V2"
         row = {
             "event": "2026Energy演唱會",
             "vendor": "合成廠商",
@@ -194,27 +179,53 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             "rental_end": "2026-01-02",
             "row_id": "synthetic",
         }
-        table = {"caslib": "Synthetic", "table_name": "TAIPEI_ARENA_202601_V2", "columns": list(row)}
+        frame = DataFrame([row])
+        lookup_failed = False
+
+        def retrieve(action, *, table, **_options):
+            self.assertEqual(action, "table.fetch")
+            self.assertEqual(table, {"name": table_name, "caslib": caslib})
+            if lookup_failed:
+                raise RuntimeError("synthetic CAS lookup failure")
+            result = CASResults({"Fetch": frame})
+            result.severity = 0
+            return result
+
+        cas = Mock()
+        cas.retrieve.side_effect = retrieve
+        provider = Mock(spec=ConnectionProvider)
+        provider.connect.side_effect = lambda: nullcontext(cas)
+        mcp_token = "synthetic-mcp-token"
+        mcp_listener = self._listen()
+        mcp_port = mcp_listener.getsockname()[1]
+        mcp = create_server(
+            provider,
+            caslib=caslib,
+            table_name="DEFAULT_SYNTHETIC",
+            approved_table_names=(table_name,),
+            search_columns=("event",),
+            token=mcp_token,
+            port=mcp_port,
+        )
+        await self._serve(mcp.streamable_http_app(), mcp_listener)
+
+        app = create_app(
+            api_token=_TOKEN,
+            opencode_client_config=OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test"),
+            mcp_client_config=MCPClientConfig(url=f"http://127.0.0.1:{mcp_port}/mcp", token=mcp_token),
+        )
+        agent = Mock(spec=Agent)
+        app.dependency_overrides[get_opencode_agent] = lambda: agent
+        received = []
 
         @app.middleware("http")
         async def capture_request(request: Request, call_next):
             received.append((request.method, request.url.path, request.headers, await request.json()))
             return await call_next(request)
 
-        listener = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-        listener.bind(("127.0.0.1", 0))
+        listener = self._listen()
         origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
-        server = uvicorn.Server(uvicorn.Config(
-            app, access_log=False, log_level="error", timeout_graceful_shutdown=3,
-        ))
-        task = asyncio.create_task(server.serve(sockets=[listener]))
-        self.addAsyncCleanup(self._stop_server, server, task)
-        async with asyncio.timeout(5):
-            while not server.started:
-                if task.done():
-                    task.result()
-                    self.fail("Uvicorn exited before becoming ready.")
-                await asyncio.sleep(0.01)
+        await self._serve(app, listener)
 
         with httpx.Client(
             auth=("user", "ignored"),
@@ -232,35 +243,40 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WindowsLLMClientError) as denied:
                 await asyncio.to_thread(denied_client.answer, "Q1")
             self.assertEqual(denied.exception.status_code, 401)
-            session.call_tool.assert_not_awaited()
+            provider.connect.assert_not_called()
             agent.generate.assert_not_awaited()
 
             with self.assertRaises(WindowsLLMClientError) as invalid:
                 await asyncio.to_thread(client.answer, "Q2")
             self.assertEqual(invalid.exception.status_code, 422)
-            session.call_tool.assert_not_awaited()
+            provider.connect.assert_not_called()
             agent.generate.assert_not_awaited()
 
-            for state, lookup in (
-                (AnswerState.ANSWERED, CallToolResult(content=[], structuredContent=table | {"matched_rows": [row]})),
-                (AnswerState.NO_MATCH, CallToolResult(content=[], structuredContent=table | {"matched_rows": []})),
-                (AnswerState.INDETERMINATE, CallToolResult(content=[], isError=True)),
+            for state, conclusion, data, source in (
+                (AnswerState.ANSWERED, _CONCLUSION, row, AnswerSource(caslib, table_name, row["row_id"])),
+                (AnswerState.NO_MATCH, "查無符合條件的資料。", row | {"event": "其他活動"},
+                 AnswerSource(caslib, table_name)),
+                (AnswerState.INDETERMINATE, "資料不足，無法判定。", None, None),
             ):
                 with self.subTest(state=state):
-                    session.call_tool.return_value = lookup
-                    agent.generate.return_value = answers[state]
+                    lookup_failed = data is None
+                    if data is not None:
+                        frame = DataFrame([data])
+                    agent.generate.return_value = conclusion
                     answer = await asyncio.to_thread(client.answer, "Q1")
-                    self.assertEqual(answer, WindowsLLMAnswer("Q1", answers[state], state))
-                    self.assertEqual(agent.generate.await_args.args[0].status.value, state.value)
+                    self.assertEqual(answer, WindowsLLMAnswer("Q1", conclusion, state))
+                    result, _ = agent.generate.await_args.args
+                    self.assertEqual(result.status.value, state.value)
+                    self.assertEqual(result.source, source)
 
+            lookup_failed = False
+            frame = DataFrame([row])
             agent.generate.side_effect = RuntimeError("private generation detail")
             with self.assertRaises(WindowsLLMClientError) as generation_error:
                 await asyncio.to_thread(client.answer, "Q1")
             self.assertEqual(generation_error.exception.status_code, 500)
-            expected_arguments = {"table_name": table["table_name"], "keyword": row["event"]}
-            self.assertEqual(session.call_tool.await_count, 4)
-            for record in session.call_tool.await_args_list:
-                self.assertEqual(record.args, ("search_cas_table", expected_arguments))
+            self.assertEqual(provider.connect.call_count, 4)
+            self.assertEqual(cas.retrieve.call_count, 4)
             self.assertFalse(http_client.is_closed)
 
         self.assertEqual(len(received), 6)
@@ -269,6 +285,24 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(headers.keys(), ("host", "content-length", "authorization", "content-type"))
         self.assertEqual(headers["authorization"], f"Bearer {_TOKEN}")
         self.assertEqual(headers["content-type"], "application/json")
+
+    def _listen(self) -> socket.socket:
+        listener = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+        listener.bind(("127.0.0.1", 0))
+        return listener
+
+    async def _serve(self, app, listener: socket.socket) -> None:
+        server = uvicorn.Server(uvicorn.Config(
+            app, access_log=False, log_level="error", timeout_graceful_shutdown=3,
+        ))
+        task = asyncio.create_task(server.serve(sockets=[listener]))
+        self.addAsyncCleanup(self._stop_server, server, task)
+        async with asyncio.timeout(5):
+            while not server.started:
+                if task.done():
+                    task.result()
+                    self.fail("Uvicorn exited before becoming ready.")
+                await asyncio.sleep(0.01)
 
     async def _stop_server(self, server: uvicorn.Server, task: asyncio.Task) -> None:
         server.should_exit = True

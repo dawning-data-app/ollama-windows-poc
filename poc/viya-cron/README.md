@@ -159,8 +159,8 @@ allowlist 留待部署驗證。HTTP 錯誤透過 `WindowsLLMClientError.status_c
 Client 會回報 `WindowsLLMClientError`。Windows LLM 的 Q1 成功回應使用
 `Answered`、`NoMatch`、`Indeterminate`。
 
-在 `poc/viya-cron/` 執行以下命令。測試透過 Uvicorn 啟動正式 FastAPI 路由，
-替換 MCP 與 OpenCode 的外部呼叫，並從 Viya Client 核對實際回傳的三欄。
+在 `poc/viya-cron/` 執行以下命令。測試透過 Uvicorn 啟動正式 FastAPI 路由及具名 MCP Server，
+使用合成 CAS 資料與 OpenCode 替身，並從 Viya Client 核對實際回傳的三欄。
 
 ```sh
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
@@ -423,7 +423,7 @@ Q1 指向 `TAIPEI_ARENA_202601_V2`，固定 caslib 與可讀表由 MCP server �
 
 ### Q1 非同步 HTTP 接線的 `python-implementation` 工作契約
 
-Viya Client 經 `POST /v1/answers` 呼叫 Q1。路由等待共用的 `QuestionProcessor.run(question_id)`，由 `get_question_processor` 註冊 Q1 作答服務。未註冊題號回 `422`。Windows LLM 以 `TAIPEI_ARENA_202601_V2` 和 `2026Energy演唱會` 呼叫具名 MCP 查詢，共用既有 Q1 判定，再等待 OpenCode 產文及清理。MCP 管理核准表與 `caslib`，Windows LLM 核對表名並採用回傳來源。替身往返可先驗收，真實往返使用合成六欄表並依賴具名 MCP topic。
+Viya Client 經 `POST /v1/answers` 呼叫 Q1。路由等待共用的 `QuestionProcessor.run(question_id)`，由 `get_question_processor` 註冊 Q1 作答服務。未註冊題號回 `422`。Windows LLM 以 `TAIPEI_ARENA_202601_V2` 和 `2026Energy演唱會` 呼叫具名 MCP 查詢，共用既有 Q1 判定，再等待 OpenCode 產文及清理。MCP 管理核准表與 `caslib`，Windows LLM 核對表名並採用回傳來源。本機測試以合成六欄表經具名 MCP Server 往返，OpenCode 產文使用替身。真實 OpenCode 搭配同一 MCP 契約另行驗收。
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
