@@ -60,10 +60,12 @@ _ROW = {
     "event_type": "演唱會",
     "row_id": "synthetic-q1",
 }
-_LOOKUP = {"caslib": _CASLIB, "table_name": _TABLE, "columns": list(_ROW), "matched_rows": [_ROW]}
-_TOOL_ARGS = {"table_name": _TABLE, "keyword": _ROW["event"]}
+_LOOKUP = {"table_name": _TABLE, "columns": list(_ROW), "rows": [_ROW]}
+_TOOL_ARGS = {"table_name": _TABLE}
 _OPENCODE_CLIENT_CONFIG = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
-_MCP_CLIENT_CONFIG = MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token")
+_MCP_CLIENT_CONFIG = MCPClientConfig(
+    url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token", caslib=_CASLIB,
+)
 
 
 def _make_app(
@@ -170,13 +172,27 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), _RESPONSE)
-        self.session.call_tool.assert_awaited_once_with("search_cas_table", _TOOL_ARGS)
+        self.session.call_tool.assert_awaited_once_with("read_cas_table", _TOOL_ARGS)
         self.session_closed.assert_called_once_with()
         self.agent.generate.assert_awaited_once()
         result, context = self.agent.generate.await_args.args
         self.assertEqual(result.source, AnswerSource(_CASLIB, _TABLE, _ROW["row_id"]))
         self.assertEqual(result.answer.vendor, _ROW["vendor"])
         self.assertEqual(context, AgentContext(QUESTION_PROMPTS[0].text))
+
+    def test_missing_caslib_uses_existing_indeterminate_flow_without_opening_mcp(self) -> None:
+        config = MCPClientConfig(_MCP_CLIENT_CONFIG.url, _MCP_CLIENT_CONFIG.token, 5.0)
+        self.app.dependency_overrides[get_mcp_client_config] = lambda: config
+        with patch.object(providers, "open_mcp_session") as open_session:
+            response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), _RESPONSE | {"answer_state": "Indeterminate"})
+        open_session.assert_not_called()
+        self.session.call_tool.assert_not_awaited()
+        result, _ = self.agent.generate.await_args.args
+        self.assertIs(result.reason, AnswerReason.QUERY_FAILED)
+        self.assertIsNone(result.source)
 
     def test_success_openapi_declares_required_fields_and_three_states(self) -> None:
         schema = self.app.openapi()["components"]["schemas"]["QuestionConclusion"]
@@ -258,17 +274,15 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
     def test_lookup_outcomes_preserve_source_and_domain_reason(self) -> None:
         for name, response_payload, expected_state, expected_reason in (
-            ("empty", _LOOKUP | {"matched_rows": []}, AnswerStatus.NO_MATCH, None),
-            ("other event", _LOOKUP | {"matched_rows": [_ROW | {"event": "其他活動"}]}, AnswerStatus.NO_MATCH, None),
-            ("multiple", _LOOKUP | {"matched_rows": [_ROW, _ROW | {"row_id": "second"}]},
+            ("empty", _LOOKUP | {"rows": []}, AnswerStatus.NO_MATCH, None),
+            ("other event", _LOOKUP | {"rows": [_ROW | {"event": "其他活動"}]}, AnswerStatus.NO_MATCH, None),
+            ("multiple", _LOOKUP | {"rows": [_ROW, _ROW | {"row_id": "second"}]},
              AnswerStatus.INDETERMINATE, AnswerReason.MULTIPLE_MATCHES),
-            ("missing business columns", _LOOKUP | {"columns": ["event"], "matched_rows": []},
+            ("missing business columns", _LOOKUP | {"columns": ["event"], "rows": []},
              AnswerStatus.INDETERMINATE, AnswerReason.INVALID_SOURCE_DATA),
-            ("bad row keys", _LOOKUP | {"matched_rows": [{"event": _ROW["event"]}]},
+            ("bad row keys", _LOOKUP | {"rows": [{"event": _ROW["event"]}]},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
             ("other table", _LOOKUP | {"table_name": "INVALID"},
-             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
-            ("blank source", _LOOKUP | {"caslib": " "},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
             ("duplicate columns", _LOOKUP | {"columns": [*_ROW, "event"]},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
@@ -290,7 +304,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
     def test_q1_preserves_domain_no_match_and_maps_structured_generation_failures(self) -> None:
         self.session.call_tool.return_value = CallToolResult(
-            content=[], structuredContent=_LOOKUP | {"matched_rows": []}
+            content=[], structuredContent=_LOOKUP | {"rows": []}
         )
         del self.app.dependency_overrides[get_opencode_agent]
         cases = (
@@ -363,7 +377,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
             await asyncio.Event().wait()
 
         self.app.dependency_overrides[get_mcp_client_config] = lambda: MCPClientConfig(
-            url=_MCP_CLIENT_CONFIG.url, token=_MCP_CLIENT_CONFIG.token, timeout=0.025
+            url=_MCP_CLIENT_CONFIG.url, token=_MCP_CLIENT_CONFIG.token, timeout=0.025, caslib=_CASLIB,
         )
         self.session.call_tool.side_effect = stalls
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
@@ -409,10 +423,10 @@ class WindowsLLMAsyncResourceTests(unittest.IsolatedAsyncioTestCase):
                 closed.set()
 
         session.call_tool.side_effect = stalls
-        probe = AsyncMCPTableProbe(open_session=open_session, timeout=5)
+        probe = AsyncMCPTableProbe(open_session=open_session, timeout=5, caslib=_CASLIB)
 
         async with asyncio.timeout(2):
-            task = asyncio.create_task(probe.probe(table_name=_TABLE, keyword=_ROW["event"]))
+            task = asyncio.create_task(probe.read_table(table_name=_TABLE))
             await entered.wait()
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
@@ -774,7 +788,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             initialize.assert_awaited_once()
         self.assertEqual(events, ["transport closed"])
 
-    def test_mcp_client_config_accepts_only_valid_loopback_url_bearer_and_timeout(self) -> None:
+    def test_mcp_client_config_rejects_invalid_connections_and_caslib(self) -> None:
         defaults = {"url": "http://127.0.0.1:18766/mcp", "token": "synthetic-token"}
         for invalid in (
             {"url": "http://localhost:18766/mcp"},
@@ -784,6 +798,8 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             {"token": "非 ASCII"},
             {"timeout": 0},
             {"timeout": float("inf")},
+            {"caslib": " "},
+            {"caslib": 123},
         ):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
                 MCPClientConfig(**(defaults | invalid))

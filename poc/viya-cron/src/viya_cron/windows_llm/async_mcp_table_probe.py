@@ -7,9 +7,8 @@ from contextlib import AbstractAsyncContextManager
 import anyio
 import httpx
 from mcp import ClientSession, McpError
-from pandas import DataFrame
 
-from viya_cron.windows_llm.table_probe import CASTableProbeResult
+from viya_cron.windows_llm.table_probe import CASTableReadResult, mcp_table_frame
 
 
 class MCPTableQueryError(Exception):
@@ -22,16 +21,22 @@ class AsyncMCPTableProbe:
         *,
         open_session: Callable[[], AbstractAsyncContextManager[ClientSession]],
         timeout: float,
+        caslib: str | None = None,
     ) -> None:
         self._open_session = open_session
         self._timeout = timeout
+        self._caslib = caslib
 
-    async def probe(self, *, table_name: str, keyword: str) -> CASTableProbeResult:
+    async def read_table(self, *, table_name: str) -> CASTableReadResult:
+        caslib = self._caslib
+        if not isinstance(caslib, str) or not caslib.strip():
+            raise MCPTableQueryError("MCP lookup requires a configured CAS library.")
+
         try:
             async with self._open_session() as session:
                 async with asyncio.timeout(self._timeout):
                     result = await session.call_tool(
-                        "search_cas_table", {"table_name": table_name, "keyword": keyword}
+                        "read_cas_table", {"table_name": table_name}
                     )
         # The MCP SDK can group transport exceptions when its task groups exit.
         except* (
@@ -44,22 +49,11 @@ class AsyncMCPTableProbe:
             raise MCPTableQueryError("MCP table lookup returned no structured result.")
 
         payload = result.structuredContent
-        caslib = payload.get("caslib")
-        observed_table = payload.get("table_name")
-        if (
-            not isinstance(caslib, str) or not caslib.strip()
-            or not isinstance(observed_table, str) or observed_table != table_name
-        ):
+        if payload.get("table_name") != table_name:
             raise MCPTableQueryError("MCP table lookup returned an invalid source.")
 
-        columns = payload.get("columns")
-        rows = payload.get("matched_rows")
-        if not isinstance(columns, list) or not all(isinstance(column, str) for column in columns):
-            raise MCPTableQueryError("MCP column names must be a list of strings.")
-        names = set(columns)
-        if len(names) != len(columns) or not isinstance(rows, list) or any(
-            not isinstance(row, dict) or row.keys() != names for row in rows
-        ):
-            raise MCPTableQueryError("MCP columns and matched row keys must agree.")
-
-        return CASTableProbeResult(caslib, observed_table, DataFrame(rows, columns=columns, dtype=object))
+        try:
+            frame = mcp_table_frame(payload.get("rows"), payload.get("columns"))
+        except ValueError as error:
+            raise MCPTableQueryError("MCP table lookup returned invalid columns or rows.") from error
+        return CASTableReadResult(caslib, table_name, frame)

@@ -1,7 +1,6 @@
 """Exercise the Python answer pipeline through real loopback MCP transport."""
 
 import asyncio
-import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 import socket
@@ -40,7 +39,6 @@ from viya_cron.windows_llm.questions.q4.handler import Q4Handler
 from viya_cron.windows_llm.questions.q5.handler import Q5Handler
 from viya_cron.windows_llm.questions.q6.handler import Q6Handler
 
-from viya_cron.windows_llm.searcher import Searcher
 from viya_cron.windows_llm.table_probe import ARENA_MONTH_TABLES, ARENA_RENTAL_COLUMNS, POC_SOURCE_MONTHS
 
 from test_question_handlers import rental
@@ -106,8 +104,10 @@ class _LegacyResult(TypedDict):
     matched_rows: list[dict[str, object]]
 
 
-class _CurrentResult(_LegacyResult):
+class _ReadResult(TypedDict):
+    table_name: str
     columns: list[str]
+    rows: list[dict[str, object]]
 
 
 class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
@@ -171,33 +171,23 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                 return _FetchResult(ColumnInfo=DataFrame({"Column": frame.columns}))
             self.assertEqual(action, "table.fetch")
             return _FetchResult() if frame.empty else _FetchResult(Fetch=frame)
-        self.assertEqual(action, "table.fetch")
         self.assertEqual(table["caslib"], "approved")
         self.assertIn(table["name"], ("events", _ALTERNATE_TABLE))
+        frame = self.frame if table["name"] == "events" else DataFrame([self.alternate_row])
+        if action == "simple.numRows":
+            return _FetchResult(numrows=len(frame))
+        if action == "table.columnInfo":
+            return _FetchResult(ColumnInfo=DataFrame({"Column": frame.columns}))
+        self.assertEqual(action, "table.fetch")
         self.fetch_started.set()
         if not self.release_fetch.wait(5) or self.read_error:
             raise RuntimeError("Synthetic CAS read failure.")
-        frame = self.frame if table["name"] == "events" else DataFrame([self.alternate_row])
-        return _FetchResult(Fetch=frame)
+        return _FetchResult() if frame.empty else _FetchResult(Fetch=frame)
 
     def _production_server(self, port: int) -> FastMCP:
         return create_server(
             self.provider, caslib="approved", token=_TOKEN, port=port,
         )
-
-    def _legacy_search_fixture(self, port: int) -> FastMCP:
-        server = FastMCP("Legacy Q1 fixture", port=port, stateless_http=True, json_response=True)
-        searcher = Searcher(columns=("event",))
-
-        @server.tool()
-        def search_cas_table(keyword: str, table_name: str) -> _CurrentResult:
-            frame = searcher.search(self.frame, keyword)
-            return {
-                "caslib": "approved", "table_name": table_name, "columns": frame.columns.tolist(),
-                "matched_rows": json.loads(frame.to_json(orient="records", date_format="iso")),
-            }
-
-        return server
 
     @asynccontextmanager
     async def _serve(self, factory):
@@ -240,7 +230,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
     def _assert_reads(self, count: int) -> None:
         calls = [request for request in self.requests if request["method"] == "tools/call"]
         self.assertEqual([call["params"] for call in calls], [
-            {"name": "search_cas_table", "arguments": {"keyword": _EVENT, "table_name": "events"}},
+            {"name": "read_cas_table", "arguments": {"table_name": "events"}},
         ] * count)
 
     async def test_reads_two_named_tables_without_a_fixed_probe_table(self) -> None:
@@ -278,13 +268,14 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.to_thread(probe.read_arena_month, "2026-07")
 
     async def test_answers_with_original_dates_and_row_source_at_month_boundaries(self) -> None:
-        async with self._serve(self._legacy_search_fixture) as url:
+        async with self._serve(self._production_server) as url:
             pipeline = self._pipeline(url)
             for start, end in (("2025-12-31", "2026-01-01"), ("2026-01-31", "2026-02-01")):
                 with self.subTest(start=start, end=end):
                     self.frame = DataFrame([
                         dict(_ROW, rental_start=start, rental_end=end),
                         dict(_ROW, event=f"{_EVENT}加演", rental_start="unusable"),
+                        dict(_ROW, event=_EVENT.lower(), rental_start="unusable"),
                     ])
                     self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
                         "Q1", AnswerStatus.ANSWERED, RentalAnswer("Example Music", "Concert", start, end),
@@ -468,9 +459,9 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             session.close.assert_called_once_with()
 
     async def test_no_match_with_complete_columns_and_invalid_when_empty_columns_lack_vendor(self) -> None:
-        async with self._serve(self._legacy_search_fixture) as url:
+        self.frame = DataFrame(columns=list(_ROW))
+        async with self._serve(self._production_server) as url:
             pipeline = self._pipeline(url)
-            self.frame = DataFrame([dict(_ROW, event="Different event")])
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
                 "Q1", AnswerStatus.NO_MATCH, source=_SOURCE,
             ))
@@ -480,17 +471,22 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                 reason=AnswerReason.INVALID_SOURCE_DATA,
             ))
         self._assert_reads(2)
+        self.assertEqual(len(self.sessions), 2)
+        for session in self.sessions:
+            self.assertEqual([call.args[0] for call in session.retrieve.call_args_list], [
+                "table.fetch", "simple.numRows", "table.columnInfo", "session.endsession",
+            ])
 
     async def test_matching_event_outside_january_returns_no_match(self) -> None:
         self.frame = DataFrame([dict(_ROW, rental_start="2026-02-01", rental_end="2026-02-02")])
-        async with self._serve(self._legacy_search_fixture) as url:
+        async with self._serve(self._production_server) as url:
             self.assertEqual(await asyncio.to_thread(self._pipeline(url).run, "Q1"), AnswerResult(
                 "Q1", AnswerStatus.NO_MATCH, source=_SOURCE,
             ))
         self._assert_reads(1)
 
     async def test_date_time_or_missing_row_id_preserves_table_source(self) -> None:
-        async with self._serve(self._legacy_search_fixture) as url:
+        async with self._serve(self._production_server) as url:
             pipeline = self._pipeline(url)
             for row in (
                 dict(_ROW, rental_start=Timestamp("2026-01-05")),
@@ -506,7 +502,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_multiple_matches_preserve_only_table_source(self) -> None:
         self.frame = DataFrame([_ROW, dict(_ROW, row_id="event-002")])
-        async with self._serve(self._legacy_search_fixture) as url:
+        async with self._serve(self._production_server) as url:
             self.assertEqual(await asyncio.to_thread(self._pipeline(url).run, "Q1"), AnswerResult(
                 "Q1", AnswerStatus.INDETERMINATE, source=_SOURCE,
                 reason=AnswerReason.MULTIPLE_MATCHES,
@@ -527,14 +523,18 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests, [])
         self._assert_reads(0)
 
-    async def test_q1_fails_without_a_cas_session_when_search_tool_is_removed(self) -> None:
+    async def test_q1_skips_cas_for_bad_credentials_and_preserves_query_failure(self) -> None:
         expected = AnswerResult("Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED)
         async with self._serve(self._production_server) as url:
             self.assertEqual(await asyncio.to_thread(self._pipeline(url, token="bad").run, "Q1"), expected)
             self._assert_reads(0)
+            self.assertEqual(self.sessions, [])
+
+            self.read_error = True
             self.assertEqual(await asyncio.to_thread(self._pipeline(url).run, "Q1"), expected)
         self._assert_reads(1)
-        self.assertEqual(self.sessions, [])
+        self.assertEqual(len(self.sessions), 1)
+        self.sessions[0].close.assert_called_once_with()
 
     async def test_unapproved_table_is_rejected_before_connecting(self) -> None:
         async with self._serve(self._production_server) as url:
@@ -565,33 +565,29 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             return mcp
 
         async with self._serve(server) as url:
-            pipeline = self._pipeline(url)
-            self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
-                "Q1", AnswerStatus.ANSWERED,
-                answer=RentalAnswer("Example Music", "Concert", "2026-01-05", "2026-01-11"),
-                source=AnswerSource("approved", "events", "event-001"),
-            ))
+            probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
+            args = {"caslib": "approved", "table_name": "events", "keyword": _EVENT}
+            result = await asyncio.to_thread(probe.probe, **args)
+            self.assertEqual((result.caslib, result.table_name), ("approved", "events"))
+            self.assertEqual(result.matched_rows.to_dict("records"), [_ROW])
             rows.append({"row_id": "event-002"})
-            self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
-                "Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED,
-            ))
+            with self.assertRaisesRegex(ValueError, "columns and row keys must agree"):
+                await asyncio.to_thread(probe.probe, **args)
             rows.clear()
-            self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
-                "Q1", AnswerStatus.INDETERMINATE, source=_SOURCE,
-                reason=AnswerReason.INVALID_SOURCE_DATA,
-            ))
+            result = await asyncio.to_thread(probe.probe, **args)
+            self.assertTrue(result.matched_rows.empty)
+            self.assertEqual(list(result.matched_rows.columns), [])
 
-    async def test_mismatched_sources_and_contradictory_row_keys_return_query_failed(self) -> None:
-        response: _CurrentResult = {
-            "caslib": "approved", "table_name": "events", "columns": list(_ROW),
-            "matched_rows": [_ROW],
+    async def test_mismatched_table_and_contradictory_row_keys_return_query_failed(self) -> None:
+        response: _ReadResult = {
+            "table_name": "events", "columns": list(_ROW), "rows": [_ROW],
         }
 
         def server(port: int) -> FastMCP:
             mcp = FastMCP("CAS response fixture", port=port, stateless_http=True, json_response=True)
 
             @mcp.tool()
-            def search_cas_table(keyword: str, table_name: str) -> _CurrentResult:
+            def read_cas_table(table_name: str) -> _ReadResult:
                 return response
 
             return mcp
@@ -599,14 +595,12 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         expected = AnswerResult("Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED)
         async with self._serve(server) as url:
             pipeline = self._pipeline(url)
-            for field in ("caslib", "table_name"):
-                with self.subTest(field=field):
-                    original_value = response[field]
-                    response[field] = "different"
-                    self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
-                    response[field] = original_value
-            response["matched_rows"] = [{key: value for key, value in _ROW.items() if key != "event"}]
+            response["table_name"] = "different"
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
+            response["table_name"] = "events"
+            response["rows"] = [{key: value for key, value in _ROW.items() if key != "event"}]
+            self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
+        self._assert_reads(2)
 
     async def test_next_read_waits_for_the_timed_out_read_to_close_its_session(self) -> None:
         self.release_fetch.clear()

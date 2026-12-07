@@ -63,6 +63,25 @@ class TableReadProbe(Protocol):
 
 
 @runtime_checkable
+class ConfiguredTableReadProbe(Protocol):
+    def read_configured_table(self, *, caslib: str, table_name: str) -> CASTableReadResult:
+        """Read the fixed table approved for this question."""
+        ...
+
+
+def mcp_table_frame(rows: object, columns: object) -> DataFrame:
+    """Check that the observed MCP schema describes every returned row."""
+    if not isinstance(columns, list) or not all(isinstance(column, str) for column in columns):
+        raise ValueError("MCP columns must be a list of strings.")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError("MCP rows must be a list of records.")
+    names = set(columns)
+    if len(names) != len(columns) or any(row.keys() != names for row in rows):
+        raise ValueError("MCP columns and row keys must agree.")
+    return DataFrame(rows, columns=columns, dtype=object)
+
+
+@runtime_checkable
 class ArenaMonthProbe(Protocol):
     def read_arena_month(self, month: str) -> CASTableReadResult:
         """Read the table assigned to the requested month."""

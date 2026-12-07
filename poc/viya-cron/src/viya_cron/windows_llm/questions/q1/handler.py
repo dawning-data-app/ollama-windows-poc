@@ -11,7 +11,11 @@ from viya_cron.windows_llm.answer_pipeline import (
     QuestionId,
     RentalAnswer,
 )
-from viya_cron.windows_llm.table_probe import CASTableProbeResult, TableProbe
+from viya_cron.windows_llm.table_probe import (
+    CASTableReadResult,
+    ConfiguredTableReadProbe,
+    TableProbe,
+)
 
 Q1_KEYWORD = "2026Energy演唱會"
 _MONTH_START = date(2026, 1, 1)
@@ -29,16 +33,24 @@ def _parse_iso_date(value: object) -> date:
 
 
 class Q1Handler(QuestionHandler):
-    def __init__(self, probe: TableProbe, *, caslib: str, table_name: str) -> None:
+    def __init__(
+        self, probe: TableProbe | ConfiguredTableReadProbe, *, caslib: str, table_name: str
+    ) -> None:
         self._probe = probe
         self._caslib = caslib
         self._table_name = table_name
 
     def handle(self) -> AnswerResult:
         try:
-            result = self._probe.probe(
-                caslib=self._caslib, table_name=self._table_name, keyword=Q1_KEYWORD
-            )
+            if isinstance(self._probe, ConfiguredTableReadProbe):
+                result = self._probe.read_configured_table(
+                    caslib=self._caslib, table_name=self._table_name
+                )
+            else:
+                lookup = self._probe.probe(
+                    caslib=self._caslib, table_name=self._table_name, keyword=Q1_KEYWORD
+                )
+                result = CASTableReadResult(lookup.caslib, lookup.table_name, lookup.matched_rows)
         except Exception:
             return q1_query_failed()
         return evaluate_q1(result)
@@ -50,10 +62,10 @@ def q1_query_failed() -> AnswerResult:
     )
 
 
-def evaluate_q1(result: CASTableProbeResult) -> AnswerResult:
+def evaluate_q1(result: CASTableReadResult) -> AnswerResult:
     question_id = QuestionId.Q1.value
     source = AnswerSource(result.caslib, result.table_name)
-    rows = result.matched_rows
+    rows = result.rows
     if not set(_COLUMNS).issubset(rows.columns):
         return AnswerResult(
             question_id,

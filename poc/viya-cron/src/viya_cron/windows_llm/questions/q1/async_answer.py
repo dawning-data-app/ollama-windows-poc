@@ -5,7 +5,7 @@ from viya_cron.windows_llm.agent import Agent, AgentContext
 from viya_cron.windows_llm.answer_pipeline import QuestionId
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe, MCPTableQueryError
 from viya_cron.windows_llm.question_processor import QuestionAnswer
-from viya_cron.windows_llm.questions.q1.handler import Q1_KEYWORD, evaluate_q1, q1_query_failed
+from viya_cron.windows_llm.questions.q1.handler import evaluate_q1, q1_query_failed
 
 
 _TABLE_NAME = "TAIPEI_ARENA_202601_V2"
@@ -19,7 +19,7 @@ class Q1AnswerService:
 
     async def answer(self) -> QuestionAnswer:
         try:
-            lookup = await self._table_probe.probe(table_name=_TABLE_NAME, keyword=Q1_KEYWORD)
+            lookup = await self._table_probe.read_table(table_name=_TABLE_NAME)
         except MCPTableQueryError:
             result = q1_query_failed()
         else:

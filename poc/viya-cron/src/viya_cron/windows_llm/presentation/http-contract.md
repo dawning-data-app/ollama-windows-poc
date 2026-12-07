@@ -28,7 +28,11 @@ Content-Type: application/json
 
 路由驗證請求格式後，等待 `QuestionProcessor.run(question_id)`，並從 `QuestionAnswer` 取得判定結果與結論。正式的 `get_question_processor` 只註冊 Q1。未註冊題號回 `422`，MCP 與 OpenCode 呼叫次數均為零。
 
-Q1 開始作答後才開啟 MCP session，呼叫 `search_cas_table` 時使用固定表名 `TAIPEI_ARENA_202601_V2` 與關鍵字 `2026Energy演唱會`。MCP 管理核准表與 `caslib`，Windows LLM 核對回應表名並採用回傳來源。入站認證或請求驗證失敗時，MCP 與 OpenCode 的呼叫次數均為零。
+Q1 開始作答後才開啟 MCP session，呼叫 `read_cas_table` 時只傳固定表名 `TAIPEI_ARENA_202601_V2`。
+MCP Server 依自己的設定選擇資料館。Windows LLM 核對回應表名，並以 `mcp_client_config.caslib`
+保存內部來源。兩端應設定相同的資料館。省略此欄位時 app 仍可啟動，Q1 在開啟 MCP session 前回
+`Indeterminate / query_failed`，再依既有流程產生結論。入站認證或請求驗證失敗時，
+MCP 與 OpenCode 的呼叫次數均為零。
 
 本機往返測試使用正式路由、loopback 具名 MCP Server、合成 CAS 資料與 OpenCode 替身。本機 OpenCode 的產文另行驗收。
 
