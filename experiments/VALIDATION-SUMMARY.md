@@ -388,7 +388,7 @@ Viya 呼叫端先建立並管理同步 `httpx.Client`，再與 `WindowsLLMClient
 | 鎖檔與離線回歸 | 通過。PR 最終提交 `3f62c78` 與合併提交 `5e9bab1` 各通過 197 項離線測試。合併快照包含 9 項 Client 與 Config 測試，`uv lock --offline --check` 也通過。 |
 | Codex Code Review | 已審查 PR 最終提交 `3f62c78`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/35#issuecomment-7469831236) |
 
-合併驗收使用 macOS arm64、CPython `3.12.12` 與本機替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。Loopback 測試提供成功回應的 `answer_state`，正式 FastAPI 回應欄位、跨主機部署端的 Header allowlist、真實 Q1 作答、CAS 回寫及 SAS Viya 排程待後續驗收。
+合併驗收使用 macOS arm64、CPython `3.12.12` 與本機替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。當時的 loopback 測試由替身提供 `answer_state`。正式 FastAPI 回應欄位後續由 PR #37 接上。跨主機部署端的 Header allowlist、CAS 回寫及 SAS Viya 排程留待後續驗收。 [Q1 非同步 HTTP 作答驗收](#sas-viya-cron-windows-llm-q1-非同步-http-作答)
 
 PR #35 於 2026-12-07 10:28:15（UTC+8）合併至 `main` 並關閉，合併提交為 `5e9bab1`，驗收 tag 為 `viya-cron-http-client-v0.1.0`。 [PR #35](https://github.com/dawning-data-app/ollama-windows-poc/pull/35) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-http-client-v0.1.0)
 
@@ -403,9 +403,24 @@ PR #35 於 2026-12-07 10:28:15（UTC+8）合併至 `main` 並關閉，合併提�
 | 鎖檔與離線回歸 | 通過。PR 最終提交 `85af075` 與實際合併提交 `2a9315e` 各通過 `uv lock --offline --check` 及 200 項完整離線測試。 |
 | Codex Code Review | 已審查 PR 最終提交 `85af075`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/36#issuecomment-7471084082) |
 
-合併驗收使用 macOS arm64、CPython `3.12.12` 與合成 CAS 資料。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。正式 CAS、Windows 實機及 Q1 async 接線另行驗收。
+合併驗收使用 macOS arm64、CPython `3.12.12` 與合成 CAS 資料。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。Q1 非同步接線已另以本機具名 MCP Server 驗收。正式 CAS 與 Windows 實機留待後續。 [Q1 非同步 HTTP 作答驗收](#sas-viya-cron-windows-llm-q1-非同步-http-作答)
 
 PR #36 於 2026-12-07 11:46:27（UTC+8）合併至 `main` 並關閉，合併提交為 `2a9315e`，驗收 tag 為 `viya-cron-cas-mcp-named-search-v0.1.0`。 [PR #36](https://github.com/dawning-data-app/ollama-windows-poc/pull/36) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-named-search-v0.1.0)
+
+## SAS Viya Cron Windows LLM Q1 非同步 HTTP 作答
+
+Viya Client 透過同步 `POST /v1/answers` 送出 Q1。FastAPI 等待共用的 `QuestionProcessor.run(question_id)`，由正式 DI 註冊的 Q1 服務透過具名 MCP 查表、執行既有判定並等待 OpenCode 產文與 session 清理。同次成功回應包含 `question_id`、`conclusion` 與 `answer_state`。Q1 的狀態為 `Answered`、`NoMatch` 或 `Indeterminate`。 [HTTP 契約](../poc/viya-cron/src/viya_cron/windows_llm/presentation/http-contract.md)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| Viya Client 與具名 MCP 往返 | 通過。Viya Client 經 Uvicorn 呼叫正式 HTTP 路由，再走實際 loopback MCP Server 查詢非預設的核准表。用合成 CAS 資料與 OpenCode 替身核對三種成功狀態、繁中結論、表與列來源，以及 OpenCode 失敗時的 `500`。 [往返測試](../poc/viya-cron/tests/test_viya_job_windows_llm_client.py) |
+| 驗證與題號分派 | 通過。核對無效 Bearer 回 `401`、無效請求與未註冊題號回 `422`，並驗證下游零呼叫。同一路由注入 Q2 作答替身時可回 `200` 與三欄答案。 [HTTP 測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `c873bbe` 與合併提交 `4552ea6` 各通過 62 項定向測試及 206 項完整離線測試，合併提交亦通過 `uv lock --offline --check`。 |
+| Codex Code Review | 具名 MCP 相容性問題已透過同步 #36 與新增實際傳輸回歸處理，對最終提交 `c873bbe` 的重審無新發現。 [審查紀錄](https://github.com/dawning-data-app/ollama-windows-poc/pull/37#issuecomment-7473156216) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12`。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。實際 OpenCode 模型產文、正式 CAS 資料及跨主機往返仍待驗收。
+
+PR #37 於 2026-12-07 14:02:55（UTC+8）合併至 `main` 並關閉，合併提交為 `4552ea6`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.4.0`。 [PR #37](https://github.com/dawning-data-app/ollama-windows-poc/pull/37) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-windows-llm-http-api-v0.4.0)
 
 ## Local Excel POC
 
