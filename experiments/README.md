@@ -86,3 +86,7 @@ PR #39 已將 CAS 批次結果發布 POC 合併至 `main`。`--publish-table` �
 PR #38 已將 Viya Job 同步六題批次交付合併至 `main`。`run_batch(client, writer)` 依序處理 Q1–Q6，彙整每題結果，讓合法列共用同一個 UTC 寫入時間，再整批交付一次。合併提交 `176d86d` 通過鎖檔檢查、5 項定向測試及 227 項完整離線回歸，標記為 `viya-cron-batch-runner-v0.1.0`。六題本機驗收使用 HTTP 與寫入替身。 [同步六題批次驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-同步六題批次交付) · [PR #38](https://github.com/dawning-data-app/ollama-windows-poc/pull/38)
 
 PR #40 已將唯讀 CAS MCP Server 套件化並合併至 `main`。服務設定與依賴組裝可獨立驗證。操作者沿用原 CLI，呼叫端沿用 `create_server()` 匯入、具名搜尋與固定表全讀。合併提交 `a540f9b` 通過鎖檔檢查、28 項 MCP 定向測試與 231 項完整離線回歸，標記為 `viya-cron-cas-mcp-server-v0.1.0`。 [唯讀 CAS MCP 套件化驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-唯讀-cas-mcp-server-套件化) · [PR #40](https://github.com/dawning-data-app/ollama-windows-poc/pull/40)
+
+PR #41 已將六題 Viya Job 的合法結果接到 CAS 批次發布流程並合併至 `main`。本機替身驗收確認獨立 session 能讀回整批，也確認第 5 筆寫入失敗時下游查無部分結果。合併提交 `ce4a41f` 通過鎖檔檢查與 238 項完整離線回歸，標記為 `viya-cron-job-cas-publish-v0.1.0`。實機驗收待 CAS 管理者指定核准的 caslib 與專用表名。 [Viya Job 批次發布驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-viya-job-批次結果發布至-cas) · [PR #41](https://github.com/dawning-data-app/ollama-windows-poc/pull/41)
+
+PR #43 已將 Q2–Q6 的 CAS 月表作答合併至 `main`。MCP 在單一設定資料館提供具名全表讀取及存在性查詢，作答端依題意選月表和租用欄位。合併提交 `c16d73d` 通過鎖檔檢查、31 項 MCP 定向測試及 244 項完整離線回歸，標記為 `viya-cron-q2-q6-mcp-answer-v0.2.0`。舊 Q1 同步 Python 與非同步 HTTP 呼叫依賴已移除的搜尋工具，遷移由後續 topic 處理。 [Q2–Q6 月表驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q2q6-cas-月表具名唯讀) · [PR #43](https://github.com/dawning-data-app/ollama-windows-poc/pull/43)

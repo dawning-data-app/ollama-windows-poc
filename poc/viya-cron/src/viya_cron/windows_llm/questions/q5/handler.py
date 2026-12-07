@@ -19,8 +19,9 @@ from viya_cron.windows_llm.table_probe import RentalRow
 
 class Q5Handler(TableQuestionHandler):
     question_id = QuestionId.Q5
+    months = ("2026-07",)
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource) -> AnswerResult:
+    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
         july_rows = tuple(row for row in rows if row.source_month == "2026-07")
         booked = {
             day for row in july_rows

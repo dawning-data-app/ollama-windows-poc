@@ -16,8 +16,9 @@ from viya_cron.windows_llm.table_probe import POC_SOURCE_MONTHS, RentalRow
 
 class Q3Handler(TableQuestionHandler):
     question_id = QuestionId.Q3
+    months = POC_SOURCE_MONTHS
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource) -> AnswerResult:
+    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
         month_counts = Counter(row.source_month for row in rows)
         by_month = {month: month_counts[month] for month in POC_SOURCE_MONTHS}
         peak_count = max(by_month.values())

@@ -1,4 +1,4 @@
-"""Serve approved CAS tables through a local, read-only MCP service."""
+"""Read CAS tables from one configured library through a local MCP service."""
 
 import asyncio
 from collections.abc import AsyncIterator, Callable
@@ -16,26 +16,24 @@ from swat import CAS
 
 from viya_cron.integration.connection.protocols import ConnectionProvider
 from viya_cron.integration.table.gateway import Gateway
-from viya_cron.windows_llm.adapter import Adapter
-from viya_cron.windows_llm.table_probe import CASTableProbe, RENTAL_COLUMNS
+
 
 from .dependencies.config import MCPServerConfig
 from .dependencies.container import HOST, build_container
 
-_SEARCH_TOOL = "search_cas_table"
 _READ_TOOL = "read_cas_table"
-
-
-class _SearchResult(TypedDict):
-    table_name: str
-    columns: list[str]
-    matched_rows: list[dict[str, object]]
+_EXISTS_TOOL = "cas_table_exists"
 
 
 class _ReadResult(TypedDict):
     table_name: str
     columns: list[str]
     rows: list[dict[str, object]]
+
+
+class _ExistsResult(TypedDict):
+    table_name: str
+    exists: bool
 
 
 def _column_names(frame: DataFrame) -> list[str]:
@@ -84,13 +82,10 @@ class _CasMCP(FastMCP):
 
     async def call_tool(self, name: str, arguments: dict[str, object]):
         # Check raw arguments before FastMCP can coerce or discard fields.
-        if name == _SEARCH_TOOL:
-            if arguments.keys() != {"keyword", "table_name"} or any(
-                not isinstance(value, str) or not value.strip() for value in arguments.values()
-            ):
-                raise ToolError("search_cas_table requires nonblank strings for keyword and table_name.")
-        if name == _READ_TOOL and arguments:
-            raise ToolError("read_cas_table does not accept arguments.")
+        if name in (_READ_TOOL, _EXISTS_TOOL):
+            table_name = arguments.get("table_name")
+            if arguments.keys() != {"table_name"} or not isinstance(table_name, str) or not table_name.strip():
+                raise ToolError(f"{name} requires one nonblank table_name string.")
         return await super().call_tool(name, arguments)
 
 
@@ -98,21 +93,11 @@ def create_server(
     provider: ConnectionProvider[CAS],
     *,
     caslib: str,
-    table_name: str,
-    search_columns: tuple[str, ...],
     token: str,
     port: int,
-    approved_table_names: tuple[str, ...] = (),
 ) -> FastMCP:
-    """Search approved tables and bind full reads to the configured table."""
-    config = MCPServerConfig(
-        caslib=caslib,
-        table_name=table_name,
-        search_columns=search_columns,
-        token=token,
-        port=port,
-        approved_table_names=approved_table_names,
-    )
+    """Bind both operations to the configured CAS library."""
+    config = MCPServerConfig(caslib=caslib, token=token, port=port)
     container = build_container(config, provider)
     server = _CasMCP(
         "Viya Cron CAS lookup",
@@ -124,45 +109,32 @@ def create_server(
         auth=container.auth,
     )
 
-    def search_in_cas(keyword: str, table_name: str) -> _SearchResult:
+    def read_in_cas(table_name: str) -> _ReadResult:
         with container.provider.connect() as session:
-            probe = CASTableProbe(Adapter(Gateway(session)), container.searcher)
-            result = probe.probe(caslib=config.caslib, table_name=table_name, keyword=keyword)
-            columns = _column_names(result.matched_rows)
-            rows = _records(result.matched_rows)
-        return {
-            "table_name": result.table_name,
-            "columns": columns,
-            "matched_rows": rows,
-        }
+            frame = Gateway(session).read(table_name, caslib=config.caslib)
+            columns = _column_names(frame)
+            rows = _records(frame)
+        return {"table_name": table_name, "columns": columns, "rows": rows}
 
-    def read_in_cas() -> _ReadResult:
+    def exists_in_cas(table_name: str) -> _ExistsResult:
         with container.provider.connect() as session:
-            frame = Adapter(Gateway(session)).fetch(config.table_name, caslib=config.caslib)
-            columns = [column for column in _column_names(frame) if column in RENTAL_COLUMNS]
-            rows = _records(frame.loc[:, columns])
-        return {
-            "table_name": config.table_name,
-            "columns": columns,
-            "rows": rows,
-        }
-
-    @server.tool(name=_SEARCH_TOOL)
-    async def search_cas_table(keyword: str, table_name: str) -> _SearchResult:
-        """Find literal, case-insensitive keyword matches in the named approved CAS table."""
-        if table_name not in config.approved_tables:
-            raise ToolError("CAS table is not approved for search.")
-        try:
-            return await server.run_cas(partial(search_in_cas, keyword, table_name))
-        except Exception:
-            raise ToolError("CAS table lookup failed.") from None
+            exists = Gateway(session).exists(table_name, caslib=config.caslib)
+        return {"table_name": table_name, "exists": exists}
 
     @server.tool(name=_READ_TOOL)
-    async def read_cas_table() -> _ReadResult:
-        """Read all rows and available rental columns from the configured CAS table."""
+    async def read_cas_table(table_name: str) -> _ReadResult:
+        """Read every row and available column from the named table in the configured library."""
         try:
-            return await server.run_cas(read_in_cas)
+            return await server.run_cas(partial(read_in_cas, table_name))
         except Exception:
             raise ToolError("CAS table read failed.") from None
+
+    @server.tool(name=_EXISTS_TOOL)
+    async def cas_table_exists(table_name: str) -> _ExistsResult:
+        """Check whether the named table exists in the configured library."""
+        try:
+            return await server.run_cas(partial(exists_in_cas, table_name))
+        except Exception:
+            raise ToolError("CAS table existence check failed.") from None
 
     return server

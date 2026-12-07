@@ -44,8 +44,12 @@ class AsyncMCPTableProbe:
             raise MCPTableQueryError("MCP table lookup returned no structured result.")
 
         payload = result.structuredContent
+        caslib = payload.get("caslib")
         observed_table = payload.get("table_name")
-        if not isinstance(observed_table, str) or observed_table != table_name:
+        if (
+            not isinstance(caslib, str) or not caslib.strip()
+            or not isinstance(observed_table, str) or observed_table != table_name
+        ):
             raise MCPTableQueryError("MCP table lookup returned an invalid source.")
 
         columns = payload.get("columns")
@@ -58,4 +62,4 @@ class AsyncMCPTableProbe:
         ):
             raise MCPTableQueryError("MCP columns and matched row keys must agree.")
 
-        return CASTableProbeResult(None, observed_table, DataFrame(rows, columns=columns, dtype=object))
+        return CASTableProbeResult(caslib, observed_table, DataFrame(rows, columns=columns, dtype=object))

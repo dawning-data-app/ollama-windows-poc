@@ -3,7 +3,7 @@
 import unittest
 from unittest.mock import Mock
 
-from pandas import DataFrame
+from pandas import DataFrame, Timestamp
 
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerEvidence, AnswerReason, AnswerResult, AnswerSource, AnswerStatus, CoverageAnswer,
@@ -15,7 +15,9 @@ from viya_cron.windows_llm.questions.q3.handler import Q3Handler
 from viya_cron.windows_llm.questions.q4.handler import Q4Handler
 from viya_cron.windows_llm.questions.q5.handler import Q5Handler
 from viya_cron.windows_llm.questions.q6.handler import Q6Handler
-from viya_cron.windows_llm.table_probe import CASTableReadResult, RENTAL_COLUMNS, TableReadProbe
+from viya_cron.windows_llm.table_probe import (
+    ARENA_MONTH_TABLES, ArenaMonthProbe, CASTableReadResult, RENTAL_COLUMNS, TableReadProbe,
+)
 
 
 _SOURCE = AnswerSource("approved", "events")
@@ -133,3 +135,47 @@ class QuestionHandlerTests(unittest.TestCase):
                 self.assertEqual(self._answer(Q2Handler, *rows), AnswerResult(
                     "Q2", AnswerStatus.INDETERMINATE, source=_SOURCE, reason=AnswerReason.INVALID_SOURCE_DATA,
                 ))
+
+
+class ArenaMonthQuestionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.probe = Mock(spec=ArenaMonthProbe)
+        self.source = AnswerSource("approved", ARENA_MONTH_TABLES["2026-08"])
+        self.row = {
+            "廠商": "Vendor", "租用起始日": Timestamp("2026-08-09"),
+            "租用結束日": 20260810.0, "活動名稱": "Concert", "活動類型": "娛樂",
+        }
+
+    def _answer(self, *rows):
+        self.probe.read_arena_month.return_value = CASTableReadResult(
+            self.source.caslib, self.source.table_name, DataFrame(rows),
+        )
+        return Q4Handler(self.probe, caslib=self.source.caslib).handle()
+
+    def test_identical_month_rows_keep_distinct_positions(self) -> None:
+        result = self._answer(self.row, self.row)
+        self.probe.read_arena_month.assert_called_once_with("2026-08")
+        self.assertEqual([day.count for day in result.answer.dates], [2, 2])
+        self.assertEqual(result.evidence.row_ids, ("2026-08:1", "2026-08:2"))
+        self.assertEqual(
+            [(item.source, item.row_position) for item in result.evidence.row_sources],
+            [(self.source, 1), (self.source, 2)],
+        )
+
+    def test_month_rows_require_valid_fields_and_dates_within_the_month(self) -> None:
+        for overrides in (
+            {"廠商": " "}, {"租用起始日": "20260731"}, {"租用起始日": "2026-08-10T00:00:00.000000001"},
+            {"租用結束日": "20260832"}, {"租用結束日": "20260808"}, {"租用結束日": None},
+        ):
+            with self.subTest(overrides=overrides):
+                result = self._answer(self.row | overrides)
+                self.assertEqual(result.reason, AnswerReason.INVALID_SOURCE_DATA)
+                self.assertEqual(result.source, self.source)
+
+    def test_month_response_identity_must_match_the_request(self) -> None:
+        for caslib, table in (("other", self.source.table_name), ("approved", "wrong_table")):
+            with self.subTest(caslib=caslib, table=table):
+                self.probe.read_arena_month.return_value = CASTableReadResult(caslib, table, DataFrame([self.row]))
+                result = Q4Handler(self.probe, caslib=self.source.caslib).handle()
+                self.assertEqual(result.reason, AnswerReason.QUERY_FAILED)
+                self.assertIsNone(result.answer)

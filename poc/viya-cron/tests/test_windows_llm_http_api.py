@@ -50,6 +50,7 @@ _REQUEST = {"question_id": "Q1"}
 _CONCLUSION = "這是一則用於驗證往返的繁體中文結論。"
 _RESPONSE = {"question_id": "Q1", "conclusion": _CONCLUSION, "answer_state": "Answered"}
 _TABLE = "TAIPEI_ARENA_202601_V2"
+_CASLIB = "ObservedArena"
 _ROW = {
     "event": "2026Energy演唱會",
     "rental_start": "2025-12-31",
@@ -58,7 +59,7 @@ _ROW = {
     "event_type": "演唱會",
     "row_id": "synthetic-q1",
 }
-_LOOKUP = {"table_name": _TABLE, "columns": list(_ROW), "matched_rows": [_ROW]}
+_LOOKUP = {"caslib": _CASLIB, "table_name": _TABLE, "columns": list(_ROW), "matched_rows": [_ROW]}
 _TOOL_ARGS = {"table_name": _TABLE, "keyword": _ROW["event"]}
 _OPENCODE_CLIENT_CONFIG = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
 _MCP_CLIENT_CONFIG = MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token")
@@ -172,7 +173,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
         self.session_closed.assert_called_once_with()
         self.agent.generate.assert_awaited_once()
         result, context = self.agent.generate.await_args.args
-        self.assertEqual(result.source, AnswerSource(None, _TABLE, _ROW["row_id"]))
+        self.assertEqual(result.source, AnswerSource(_CASLIB, _TABLE, _ROW["row_id"]))
         self.assertEqual(result.answer.vendor, _ROW["vendor"])
         self.assertEqual(context, AgentContext(QUESTION_PROMPTS[0].text))
 
@@ -266,7 +267,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
             ("other table", _LOOKUP | {"table_name": "INVALID"},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
-            ("blank table", _LOOKUP | {"table_name": " "},
+            ("blank source", _LOOKUP | {"caslib": " "},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
             ("duplicate columns", _LOOKUP | {"columns": [*_ROW, "event"]},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
@@ -283,7 +284,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
                 result, _ = self.agent.generate.await_args.args
                 self.assertEqual(result.reason, expected_reason)
                 self.assertEqual(result.source, (
-                    None if expected_reason is AnswerReason.QUERY_FAILED else AnswerSource(None, _TABLE)
+                    None if expected_reason is AnswerReason.QUERY_FAILED else AnswerSource(_CASLIB, _TABLE)
                 ))
 
     def test_mcp_tool_error_is_indeterminate(self) -> None:

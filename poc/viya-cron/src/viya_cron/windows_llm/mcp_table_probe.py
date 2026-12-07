@@ -1,4 +1,4 @@
-"""Query an approved CAS table through the local read-only MCP service."""
+"""Query named CAS tables and resolve arena months on the caller side."""
 
 import asyncio
 import math
@@ -10,9 +10,10 @@ from mcp.client.streamable_http import streamable_http_client
 from pandas import DataFrame
 
 from viya_cron.windows_llm.table_probe import (
+    ARENA_MONTH_TABLES,
+    ArenaMonthMissing,
     CASTableProbeResult,
     CASTableReadResult,
-    RENTAL_COLUMNS,
     TableProbe,
     TableReadProbe,
 )
@@ -27,7 +28,7 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         url: str,
         token: str,
         caslib: str,
-        table_name: str,
+        table_name: str | None = None,
         timeout: float = 5.0,
     ) -> None:
         port = urlsplit(url).port
@@ -38,7 +39,7 @@ class MCPTableProbe(TableProbe, TableReadProbe):
             or any(char.isspace() for char in token)
         ):
             raise ValueError("MCP Bearer token must be nonblank ASCII without whitespace.")
-        if not caslib.strip() or not table_name.strip():
+        if not caslib.strip() or (table_name is not None and not table_name.strip()):
             raise ValueError("Approved CAS library and table names must be nonblank.")
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("MCP timeout must be positive and finite.")
@@ -51,20 +52,52 @@ class MCPTableProbe(TableProbe, TableReadProbe):
     def probe(
         self, *, caslib: str, table_name: str, keyword: str
     ) -> CASTableProbeResult:
-        """Return the matching rows and observed schema for the approved table."""
+        """Use the legacy Q1 search protocol when connected to an older server."""
+        if (caslib, table_name) != (self._caslib, self._table_name):
+            raise ValueError("MCP lookup must use the approved CAS table.")
         response, rows = self._query(
             caslib, table_name, "search_cas_table",
             {"keyword": keyword, "table_name": table_name}, "matched_rows",
         )
+        if response.get("caslib") != caslib:
+            raise ValueError("MCP search response must identify the requested CAS library.")
         columns = response.get("columns", list(rows[0]) if rows else [])
-        return CASTableProbeResult(None, table_name, self._frame(rows, columns))
+        return CASTableProbeResult(caslib, table_name, self._frame(rows, columns))
 
     def read_table(self, *, caslib: str, table_name: str) -> CASTableReadResult:
-        response, rows = self._query(caslib, table_name, "read_cas_table", {}, "rows")
-        frame = self._frame(rows, response.get("columns"))
-        if not set(frame.columns).issubset(RENTAL_COLUMNS):
-            raise ValueError("MCP full-table response contains unapproved columns.")
-        return CASTableReadResult(None, table_name, frame)
+        response, rows = self._query(
+            caslib, table_name, "read_cas_table", {"table_name": table_name}, "rows",
+        )
+        return CASTableReadResult(caslib, table_name, self._frame(rows, response.get("columns")))
+
+    def read_arena_month(self, month: str) -> CASTableReadResult:
+        table_name = ARENA_MONTH_TABLES[month]
+        if not self._table_exists(table_name):
+            raise ArenaMonthMissing(table_name)
+        return self.read_table(caslib=self._caslib, table_name=table_name)
+
+    def list_arena_months(self) -> tuple[str, ...]:
+        return tuple(
+            month for month, table_name in ARENA_MONTH_TABLES.items()
+            if self._table_exists(table_name)
+        )
+
+    def _table_exists(self, table_name: str) -> bool:
+        response = self._request_table(self._caslib, table_name, "cas_table_exists", {"table_name": table_name})
+        exists = response.get("exists")
+        if not isinstance(exists, bool):
+            raise ValueError("MCP table existence must be a boolean.")
+        return exists
+
+    def _request_table(
+        self, caslib: str, table_name: str, tool: str, arguments: dict[str, object],
+    ) -> dict[str, object]:
+        if caslib != self._caslib:
+            raise ValueError("MCP lookup must use the configured CAS library.")
+        response = asyncio.run(self._call(tool, arguments))
+        if not isinstance(response, dict) or response.get("table_name") != table_name:
+            raise ValueError("MCP response must identify the requested CAS table.")
+        return response
 
     def _query(
         self,
@@ -74,12 +107,7 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         arguments: dict[str, object],
         rows_key: str,
     ) -> tuple[dict[str, object], list[dict[str, object]]]:
-        if (caslib, table_name) != (self._caslib, self._table_name):
-            raise ValueError("MCP lookup must use the approved CAS table.")
-        response = asyncio.run(self._call(tool, arguments))
-        if not isinstance(response, dict) or response.get("table_name") != table_name:
-            raise ValueError("MCP response must identify the approved CAS table.")
-
+        response = self._request_table(caslib, table_name, tool, arguments)
         rows = response.get(rows_key)
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             raise ValueError(f"MCP {rows_key} must be a list of records.")

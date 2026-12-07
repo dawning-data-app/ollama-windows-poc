@@ -19,8 +19,9 @@ from viya_cron.windows_llm.table_probe import RentalRow
 
 class Q4Handler(TableQuestionHandler):
     question_id = QuestionId.Q4
+    months = ("2026-08",)
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource) -> AnswerResult:
+    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
         bookings: dict[date, list[RentalRecord]] = defaultdict(list)
         for row in rows:
             if row.source_month != "2026-08":
