@@ -144,3 +144,53 @@ Q5 逐一列出提供的未涵蓋區間與合計天數，結尾寫「這些日�
 ```json
 {"state": "answered", "answer": "資料涵蓋 2026-01 至 2026-10。2026/11/14–11/15 超出涵蓋範圍，租用紀錄與可租性皆無法判定。"}
 ```
+
+### Q4 透過 file part 傳送完整輸入（規劃範例）
+
+目前 Client 使用 inline JSON。下列規劃範例使用同一份五欄輸入，示範兩種傳送方式。檔案包含題文、題號、程式已判定的狀態、結構化答案及原因。以一個重疊日期示意資料形狀。
+
+`q4-answer.json` 的內容
+
+```json
+{
+  "question_text": "找出 8 月至少有兩筆租用紀錄涵蓋的日期，列出各日的筆數與活動名稱。",
+  "question_id": "Q4",
+  "status": "Answered",
+  "answer": {
+    "dates": [
+      {
+        "date": "2026-08-03",
+        "count": 2,
+        "records": [{"event": "合成活動甲"}, {"event": "合成活動乙"}]
+      }
+    ]
+  },
+  "reason": null
+}
+```
+
+- **Inline JSON**：序列化上面整份物件，放進一個 `type: "text"` part。
+- **File part**：將相同物件寫成 UTF-8 暫存 JSON，透過以下兩個 parts 標明整份輸入在附件。題目與判定都從附件的五欄讀取。外層請求沿用原有的 Agent、模型及 `format.schema`。
+
+```json
+[
+  {
+    "type": "text",
+    "text": "附件 q4-answer.json 含有本次完整五欄輸入，請依檔案內的題目、查詢判定與答案作答。"
+  },
+  {
+    "type": "file",
+    "mime": "text/plain",
+    "filename": "q4-answer.json",
+    "url": "file:///tmp/viya-cron/q4-answer.json"
+  }
+]
+```
+
+兩種傳送方式的預期輸出
+
+```json
+{"state": "answered", "answer": "2026-08-03 有 2 筆租用紀錄，活動為合成活動甲與合成活動乙。"}
+```
+
+Client 接線及 file part 實機驗證列為後續工作。驗收須確認 Server 讀得到暫存檔、模型收到完整 JSON、兩種傳送方式的結論一致，且請求結束後會清理檔案。附件內容仍計入模型上下文，實測時需檢查 OpenCode 的單行及總讀取量上限。
