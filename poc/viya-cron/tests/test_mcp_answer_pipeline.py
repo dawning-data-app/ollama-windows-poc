@@ -22,6 +22,7 @@ from viya_cron.integration.config.models import Config
 from viya_cron.integration.connection.factory import Factory
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerPipeline,
+    ArenaCoverageAnswer,
     AnswerReason,
     AnswerResult,
     AnswerSource,
@@ -38,6 +39,8 @@ from viya_cron.windows_llm.questions.q4.handler import Q4Handler
 from viya_cron.windows_llm.questions.q5.handler import Q5Handler
 from viya_cron.windows_llm.questions.q6.handler import Q6Handler
 
+from viya_cron.windows_llm.table_probe import ARENA_MONTH_TABLES, ARENA_RENTAL_COLUMNS, POC_SOURCE_MONTHS
+
 from test_question_handlers import rental
 
 
@@ -45,6 +48,8 @@ _EVENT = "2026Energy演唱會"
 _TOKEN = "synthetic-test-token"
 _SOURCE = AnswerSource("approved", "events")
 _ALTERNATE_TABLE = "events_alt"
+_CONCERT_A = "2026許富凱 台北小巨蛋演唱會"
+_CONCERT_B = "八三夭沒有翅膀的人世界巡迴演唱會"
 _ROW = {
     "event": _EVENT,
     "vendor": "Example Music",
@@ -53,6 +58,40 @@ _ROW = {
     "rental_end": "2026-01-11",
     "row_id": "event-001",
 }
+
+
+def _reference_rows():
+    badminton = "2026台北羽球公開賽"
+    rows = [
+        dict(_ROW, source_month="2026-01"),
+        rental("july-a", 7, 1, 5), rental("july-b", 7, 13, 16), rental("july-c", 7, 17, 20),
+        rental("july-open", 7, 25, 31, event=badminton, vendor="中華民國羽球協會"),
+        rental("august-open", 8, 1, 3, event=badminton, vendor="中華民國羽球協會"),
+        rental("august-a", 8, 7, 10, event=_CONCERT_A),
+        rental("august-b", 8, 9, 12, event=_CONCERT_B),
+    ]
+    extra_days = (
+        range(1, 5), range(1, 6), range(1, 6), range(1, 6), range(1, 6),
+        range(1, 6), (1, 2), (20, 21, 22), range(1, 7), range(1, 9),
+    )
+    for month, days in enumerate(extra_days, start=1):
+        rows.extend(rental(f"extra-{month}-{day}", month, day, day) for day in days)
+    for row, event_type in zip(rows, ["娛樂"] * 33 + ["集會"] * 11 + ["體育"] * 9 + ["藝文"] * 3, strict=True):
+        row["event_type"] = event_type
+    return rows
+
+
+def _raw_month(rows):
+    return DataFrame([
+        {
+            "廠商": row["vendor"],
+            "租用起始日": int(row["rental_start"].replace("-", "")),
+            "租用結束日": row["rental_end"].replace("-", ""),
+            "活動名稱": row["event"],
+            "活動類型": row["event_type"],
+        }
+        for row in rows
+    ], columns=ARENA_RENTAL_COLUMNS)
 
 
 class _FetchResult(dict):
@@ -78,6 +117,9 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.second_session_opened = Event()
         self.requests = []
         self.read_error = False
+        self.arena_tables = {}
+        self.arena_calls = []
+        self.arena_failure = None
         self.fetch_started = Event()
         self.release_fetch = Event()
         self.release_fetch.set()
@@ -111,8 +153,23 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
     def _retrieve(self, action: str, **options: object) -> object:
         if action == "session.endsession":
             return SimpleNamespace(severity=0)
+        table = options.get("table", options)
+        if table["name"] in ARENA_MONTH_TABLES.values():
+            self.assertEqual(table["caslib"], "approved")
+            name = table["name"]
+            self.arena_calls.append((action, name))
+            if (action, name) == self.arena_failure:
+                raise RuntimeError("Synthetic arena CAS failure.")
+            if action == "table.tableExists":
+                return _FetchResult(exists=int(name in self.arena_tables))
+            frame = self.arena_tables[name]
+            if action == "simple.numRows":
+                return _FetchResult(numrows=0)
+            if action == "table.columnInfo":
+                return _FetchResult(ColumnInfo=DataFrame({"Column": frame.columns}))
+            self.assertEqual(action, "table.fetch")
+            return _FetchResult() if frame.empty else _FetchResult(Fetch=frame)
         self.assertEqual(action, "table.fetch")
-        table = options["table"]
         self.assertEqual(table["caslib"], "approved")
         self.assertIn(table["name"], ("events", _ALTERNATE_TABLE))
         self.fetch_started.set()
@@ -247,26 +304,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self._assert_reads(2)
 
     async def test_runs_all_questions_using_their_respective_tools(self) -> None:
-        badminton = "2026台北羽球公開賽"
-        concert_a = "2026許富凱 台北小巨蛋演唱會"
-        concert_b = "八三夭沒有翅膀的人世界巡迴演唱會"
-        rows = [
-            dict(_ROW, source_month="2026-01"),
-            rental("july-a", 7, 1, 5), rental("july-b", 7, 13, 16), rental("july-c", 7, 17, 20),
-            rental("july-open", 7, 25, 31, event=badminton, vendor="中華民國羽球協會"),
-            rental("august-open", 8, 1, 3, event=badminton, vendor="中華民國羽球協會"),
-            rental("august-a", 8, 7, 10, event=concert_a),
-            rental("august-b", 8, 9, 12, event=concert_b),
-        ]
-        extra_days = (
-            range(1, 5), range(1, 6), range(1, 6), range(1, 6), range(1, 6),
-            range(1, 6), (1, 2), (20, 21, 22), range(1, 7), range(1, 9),
-        )
-        for month, days in enumerate(extra_days, start=1):
-            rows.extend(rental(f"extra-{month}-{day}", month, day, day) for day in days)
-        for row, event_type in zip(rows, ["娛樂"] * 33 + ["集會"] * 11 + ["體育"] * 9 + ["藝文"] * 3, strict=True):
-            row["event_type"] = event_type
-        self.frame = DataFrame(rows)
+        self.frame = DataFrame(_reference_rows())
 
         async with self._serve(self._production_server) as url:
             probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
@@ -289,7 +327,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((q3.answer.total_rows, q3.answer.peak_months, q3.answer.peak_count), (56, ("2026-10",), 8))
         self.assertEqual([(day.date, day.count) for day in q4.answer.dates], [("2026-08-09", 2), ("2026-08-10", 2)])
         for day in q4.answer.dates:
-            self.assertEqual([record.event for record in day.records], [concert_a, concert_b])
+            self.assertEqual([record.event for record in day.records], [_CONCERT_A, _CONCERT_B])
         self.assertEqual([(gap.start, gap.end) for gap in q5.answer.ranges], [
             ("2026-07-06", "2026-07-12"), ("2026-07-21", "2026-07-24"),
         ])
@@ -307,6 +345,117 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                 "table.fetch", "session.endsession",
             ])
             session.close.assert_called_once_with()
+
+    def _monthly_pipeline(self, url):
+        probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
+        return AnswerPipeline(
+            Q1Handler(probe, caslib="approved", table_name="events"),
+            q2_handler=Q2Handler(probe, caslib="approved"), q3_handler=Q3Handler(probe, caslib="approved"),
+            q4_handler=Q4Handler(probe, caslib="approved"), q5_handler=Q5Handler(probe, caslib="approved"),
+            q6_handler=Q6Handler(probe, caslib="approved"),
+        )
+
+    async def test_reads_only_the_months_required_for_each_answer(self) -> None:
+        rows = _reference_rows()
+        self.arena_tables = {
+            ARENA_MONTH_TABLES[month]: _raw_month(row for row in rows if row["source_month"] == month)
+            for month in POC_SOURCE_MONTHS
+        }
+        async with self._serve(self._production_server) as url:
+            pipeline = self._monthly_pipeline(url)
+            results = []
+            for number, months in enumerate((
+                ("2026-07", "2026-08"), POC_SOURCE_MONTHS, ("2026-08",), ("2026-07",), (),
+            ), start=2):
+                self.arena_calls.clear()
+                result = await asyncio.to_thread(pipeline.run, f"Q{number}")
+                results.append(result)
+                expected = (
+                    [(action, ARENA_MONTH_TABLES[month])
+                     for month in months for action in ("table.tableExists", "table.fetch")]
+                    if months else [("table.tableExists", name) for name in ARENA_MONTH_TABLES.values()]
+                )
+                self.assertEqual(self.arena_calls, expected)
+                self.assertEqual(
+                    tuple(item.table_name for item in result.sources),
+                    tuple(ARENA_MONTH_TABLES[month] for month in (months or POC_SOURCE_MONTHS)),
+                )
+
+        q2, q3, q4, q5, q6 = results
+        self.assertEqual(q2.answer.vendors, ("中華民國羽球協會",))
+        self.assertEqual([segment.days for segment in q2.answer.segments], [7, 3])
+        self.assertEqual(q2.answer.total_days, 10)
+        self.assertEqual(
+            [(item.source.table_name, item.row_position) for item in q2.evidence.row_sources],
+            [("TAIPEI_ARENA_202607", 4), ("TAIPEI_ARENA_202608", 1)],
+        )
+        self.assertEqual(q3.answer.by_type, {"娛樂": 33, "集會": 11, "體育": 9, "藝文": 3})
+        self.assertEqual((q3.answer.total_rows, q3.answer.peak_months, q3.answer.peak_count), (56, ("2026-10",), 8))
+        self.assertEqual(len(q3.evidence.row_sources), 56)
+        self.assertEqual(q3.sources[0].table_name, "TAIPEI_ARENA_202601_V2_UTF8_BOM")
+        self.assertEqual([(day.date, day.count) for day in q4.answer.dates], [("2026-08-09", 2), ("2026-08-10", 2)])
+        self.assertEqual([row.event for row in q4.answer.dates[0].records], [_CONCERT_A, _CONCERT_B])
+        self.assertEqual([(gap.start, gap.end) for gap in q5.answer.ranges], [
+            ("2026-07-06", "2026-07-12"), ("2026-07-21", "2026-07-24"),
+        ])
+        self.assertEqual((q5.answer.total_days, q5.answer.rental_availability), (11, "unknown"))
+        self.assertEqual(q6.reason, AnswerReason.INSUFFICIENT_COVERAGE)
+        self.assertEqual(q6.answer, ArenaCoverageAnswer("2026-01", "2026-10", None, available_months=POC_SOURCE_MONTHS))
+
+    async def test_monthly_answer_distinguishes_missing_denied_invalid_and_empty(self) -> None:
+        july = ARENA_MONTH_TABLES["2026-07"]
+        august = ARENA_MONTH_TABLES["2026-08"]
+        self.arena_tables[july] = _raw_month([_reference_rows()[4]])
+        async with self._serve(self._production_server) as url:
+            pipeline = self._monthly_pipeline(url)
+            missing = await asyncio.to_thread(pipeline.run, "Q2")
+            self.assertEqual(missing.reason, AnswerReason.SOURCE_MISSING)
+            self.assertEqual(missing.source, AnswerSource("approved", august))
+            self.assertIsNone(missing.answer)
+            self.assertIsNone(missing.evidence)
+
+            for failure in ("table.tableExists", "table.fetch"):
+                self.arena_tables[august] = _raw_month([])
+                self.arena_failure = (failure, august)
+                result = await asyncio.to_thread(pipeline.run, "Q2")
+                self.assertEqual((result.reason, result.source), (AnswerReason.QUERY_FAILED, missing.source))
+                self.assertIsNone(result.answer)
+            self.arena_failure = None
+
+            self.arena_tables[august] = _raw_month([]).drop(columns="廠商")
+            invalid = await asyncio.to_thread(pipeline.run, "Q2")
+            self.assertEqual(invalid.reason, AnswerReason.INVALID_SOURCE_DATA)
+            self.assertIsNone(invalid.answer)
+            self.arena_tables[august] = _raw_month([])
+            empty = await asyncio.to_thread(pipeline.run, "Q2")
+            self.assertEqual((empty.status, empty.answer.total_days), (AnswerStatus.ANSWERED, 7))
+            self.assertEqual(len(empty.sources), 2)
+
+    async def test_coverage_preserves_gaps_and_reads_november_only_when_present(self) -> None:
+        january = ARENA_MONTH_TABLES["2026-01"]
+        november = ARENA_MONTH_TABLES["2026-11"]
+        async with self._serve(self._production_server) as url:
+            pipeline = self._monthly_pipeline(url)
+            empty = await asyncio.to_thread(pipeline.run, "Q6")
+            self.assertEqual(empty.answer, ArenaCoverageAnswer(None, None, None))
+            self.assertEqual(empty.reason, AnswerReason.INSUFFICIENT_COVERAGE)
+            self.assertFalse(any(action == "table.fetch" for action, _ in self.arena_calls))
+            self.arena_failure = ("table.tableExists", january)
+            failed = await asyncio.to_thread(pipeline.run, "Q6")
+            self.assertEqual(failed.reason, AnswerReason.QUERY_FAILED)
+            self.assertIsNone(failed.answer)
+            self.arena_failure = None
+
+            self.arena_tables[january] = _raw_month([])
+            for day, has_records in ((13, False), (15, True)):
+                self.arena_calls.clear()
+                self.arena_tables[november] = _raw_month([rental("nov", 11, day, day)])
+                covered = await asyncio.to_thread(pipeline.run, "Q6")
+                self.assertEqual(covered.status, AnswerStatus.ANSWERED)
+                self.assertEqual(covered.answer, ArenaCoverageAnswer(
+                    "2026-01", "2026-11", has_records, available_months=("2026-01", "2026-11"),
+                ))
+                self.assertEqual([name for action, name in self.arena_calls if action == "table.fetch"], [november])
 
     async def test_full_read_distinguishes_missing_columns_from_query_failure(self) -> None:
         async with self._serve(self._production_server) as url:

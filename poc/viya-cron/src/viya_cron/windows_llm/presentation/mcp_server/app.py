@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
 import json
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -17,13 +17,17 @@ from swat import CAS
 from viya_cron.integration.connection.protocols import ConnectionProvider
 from viya_cron.integration.table.gateway import Gateway
 from viya_cron.windows_llm.adapter import Adapter
-from viya_cron.windows_llm.table_probe import CASTableProbe, RENTAL_COLUMNS
+from viya_cron.windows_llm.table_probe import (
+    ARENA_MONTH_TABLES, ARENA_RENTAL_COLUMNS, CASTableProbe, RENTAL_COLUMNS,
+)
 
 from .dependencies.config import MCPServerConfig
 from .dependencies.container import HOST, build_container
 
 _SEARCH_TOOL = "search_cas_table"
 _READ_TOOL = "read_cas_table"
+_MONTH_TOOL = "read_arena_month"
+_COVERAGE_TOOL = "list_arena_months"
 
 
 class _SearchResult(TypedDict):
@@ -38,6 +42,15 @@ class _ReadResult(TypedDict):
     table_name: str
     columns: list[str]
     rows: list[dict[str, object]]
+
+
+class _MonthReadResult(_ReadResult):
+    reason: Literal["source_missing", "invalid_source_data"] | None
+
+
+class _MonthCoverage(TypedDict):
+    caslib: str
+    tables: dict[str, str]
 
 
 def _column_names(frame: DataFrame) -> list[str]:
@@ -93,6 +106,15 @@ class _CasMCP(FastMCP):
                 raise ToolError("search_cas_table requires nonblank strings for keyword and table_name.")
         if name == _READ_TOOL and arguments:
             raise ToolError("read_cas_table does not accept arguments.")
+        if name == _MONTH_TOOL:
+            month = arguments.get("month")
+            if (
+                arguments.keys() != {"month"} or not isinstance(month, str)
+                or month not in ARENA_MONTH_TABLES
+            ):
+                raise ToolError("read_arena_month requires one supported month in YYYY-MM format.")
+        if name == _COVERAGE_TOOL and arguments:
+            raise ToolError("list_arena_months does not accept arguments.")
         return await super().call_tool(name, arguments)
 
 
@@ -106,7 +128,7 @@ def create_server(
     port: int,
     approved_table_names: tuple[str, ...] = (),
 ) -> FastMCP:
-    """Search approved tables and bind full reads to the configured table."""
+    """Serve the fixed-table tools and arena month tools in one CAS library."""
     config = MCPServerConfig(
         caslib=caslib,
         table_name=table_name,
@@ -151,6 +173,39 @@ def create_server(
             "rows": rows,
         }
 
+    def read_month_in_cas(table_name: str) -> _MonthReadResult:
+        result: _MonthReadResult = {
+            "caslib": config.caslib, "table_name": table_name, "columns": [], "rows": [], "reason": None,
+        }
+        with container.provider.connect() as session:
+            gateway = Gateway(session)
+            if not gateway.exists(table_name, caslib=config.caslib):
+                result["reason"] = "source_missing"
+                return result
+            frame = gateway.read(table_name, caslib=config.caslib, columns=None)
+            try:
+                observed = _column_names(frame)
+            except ValueError:
+                result["reason"] = "invalid_source_data"
+                return result
+            if not ARENA_RENTAL_COLUMNS.keys() <= set(observed):
+                result["reason"] = "invalid_source_data"
+                return result
+            columns = [name for name in observed if name in ARENA_RENTAL_COLUMNS]
+            result["columns"] = columns
+            result["rows"] = _records(frame.loc[:, columns])
+        return result
+
+    def list_months_in_cas() -> _MonthCoverage:
+        with container.provider.connect() as session:
+            gateway = Gateway(session)
+            tables = {
+                month: table_name
+                for month, table_name in ARENA_MONTH_TABLES.items()
+                if gateway.exists(table_name, caslib=config.caslib)
+            }
+        return {"caslib": config.caslib, "tables": tables}
+
     @server.tool(name=_SEARCH_TOOL)
     async def search_cas_table(keyword: str, table_name: str) -> _SearchResult:
         """Find literal, case-insensitive keyword matches in the named approved CAS table."""
@@ -168,5 +223,21 @@ def create_server(
             return await server.run_cas(read_in_cas)
         except Exception:
             raise ToolError("CAS table read failed.") from None
+
+    @server.tool(name=_MONTH_TOOL)
+    async def read_arena_month(month: str) -> _MonthReadResult:
+        """Read the rental fields for one arena month in the configured CAS library."""
+        try:
+            return await server.run_cas(partial(read_month_in_cas, ARENA_MONTH_TABLES[month]))
+        except Exception:
+            raise ToolError("CAS arena month read failed.") from None
+
+    @server.tool(name=_COVERAGE_TOOL)
+    async def list_arena_months() -> _MonthCoverage:
+        """Check which fixed arena month tables exist in the configured CAS library."""
+        try:
+            return await server.run_cas(list_months_in_cas)
+        except Exception:
+            raise ToolError("CAS arena month coverage lookup failed.") from None
 
     return server

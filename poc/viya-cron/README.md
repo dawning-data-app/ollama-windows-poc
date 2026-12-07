@@ -356,12 +356,13 @@ result = pipeline.run("Q1")
 
 ## Windows LLM 的 Q2–Q6 作答
 
-Q2–Q6 透過同機唯讀 MCP 讀取同一張核准 CAS 表，每題一次。Handler 依固定題文篩選月份並計算，
-結果包含表來源及計算所依據的列 ID。Q1 繼續使用關鍵字搜尋。資料提供者須將表設定為已確認涵蓋
-2026 年 1–10 月的 POC 資料集。Q6 成功核對來源後回報這段涵蓋期間，11/14–11/15 的租用紀錄
-及可租性皆為未知。
+Q2–Q6 透過同機唯讀 MCP 依題目的月份逐張取用 CAS 月表。Q2 讀取 7、8 月，Q3 讀取 1–10 月，
+Q4 讀取 8 月，Q5 讀取 7 月。Q6 先查 1–11 月的月表是否存在。11 月無來源時不全讀任何表，
+回報已確認的月份，以及 11/14–11/15 的租用紀錄和可租性均未知。11 月有來源時只讀該月，
+以紀錄判斷日期是否有租用，可租性仍待確認。
 
-組裝六題時，`probe` 使用上方的 `MCPTableProbe`，`caslib` 與 `table_name` 須對應同一核准表。
+組裝六題時，`probe` 使用上方的 `MCPTableProbe`，`caslib` 與服務設定一致。
+Q1 仍傳入已核准搜尋的 `table_name`，Q2–Q6 的 Handler 由固定題文選擇月份。
 
 ```python
 from viya_cron.windows_llm.answer_pipeline import AnswerPipeline
@@ -372,36 +373,39 @@ from viya_cron.windows_llm.questions.q4.handler import Q4Handler
 from viya_cron.windows_llm.questions.q5.handler import Q5Handler
 from viya_cron.windows_llm.questions.q6.handler import Q6Handler
 
-source = {"caslib": caslib, "table_name": table_name}
 pipeline = AnswerPipeline(
-    Q1Handler(probe, **source),
-    q2_handler=Q2Handler(probe, **source),
-    q3_handler=Q3Handler(probe, **source),
-    q4_handler=Q4Handler(probe, **source),
-    q5_handler=Q5Handler(probe, **source),
-    q6_handler=Q6Handler(probe, **source),
+    Q1Handler(probe, caslib=caslib, table_name=table_name),
+    q2_handler=Q2Handler(probe, caslib=caslib),
+    q3_handler=Q3Handler(probe, caslib=caslib),
+    q4_handler=Q4Handler(probe, caslib=caslib),
+    q5_handler=Q5Handler(probe, caslib=caslib),
+    q6_handler=Q6Handler(probe, caslib=caslib),
 )
 result = pipeline.run("Q2")
 ```
 
-可信來源的租用欄位缺漏或列資料無效時，回 `Indeterminate / invalid_source_data`，附表來源。
-傳輸、讀取或表身分核對失敗時，回 `Indeterminate / query_failed`。成功讀取但超出資料範圍
-的 Q6 回 `Indeterminate / insufficient_coverage`。Q5 的區間代表已讀資料中無租用紀錄的日期，
-可租性仍待確認。
+`sources` 提供實讀表或 Q6 清冊來源，`evidence.row_sources` 可核對各列的表和當次讀取列序。
+原先傳入 `table_name` 的 Q2–Q6 組裝仍使用舊單表模式。
+
+必需月表確認缺失時回 `Indeterminate / source_missing`。傳輸、讀取或來源身分核對失敗時
+回 `Indeterminate / query_failed`。可信表的欄位缺漏或列資料無效時回
+`Indeterminate / invalid_source_data`。Q6 確認 11 月缺表時回
+`Indeterminate / insufficient_coverage`，空清冊的涵蓋起訖為空值。
+Q5 的區間代表已讀資料中的無租用紀錄日期，可租性仍待確認。
 
 ### Q2–Q6 的 `python-implementation` 工作契約
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
-| `In-Scope` | Q2–Q6 Handler、Pipeline 分派與來源證據、核准單表完整唯讀查詢、合成本機驗收、組裝說明及本機審查圖件。 |
-| `Out-Of-Scope` | 正式 CAS 欄位映射、資料匯入、實機 Windows／CAS 驗收、HTTPS、Writer、排程及部署。 |
-| `ReadOnly` | 固定題文、Q1 Handler、關鍵字搜尋契約、CAS 整合層、HTTPS 契約、設定、依賴及鎖檔。 |
-| `Written` | `questions/q2/handler.py` 至 `questions/q6/handler.py` 及 `tests/test_question_handlers.py`。 |
+| `In-Scope` | Q2–Q6 逐月選表、同一 caslib 的唯讀 MCP、來源證據、月表欄位轉換及回歸。 |
+| `Out-Of-Scope` | CAS 資料匯入、寫入、彙整表、跨 caslib、Q1 作答變更、HTTP 接線、排程與部署。 |
+| `ReadOnly` | 固定題文、原始 CSV、CAS 來源、Gateway、Q1、MCP 的 `cli.py` 與 `dependencies/config.py`、依賴及鎖檔。 |
+| `Written` | 無新增 Git 追蹤檔案。審查圖件在本機保存。 |
 | `Deleted` | 無。 |
-| `Modify` | Pipeline、讀表介面、MCP 服務與探針、loopback 測試、原因列舉回歸斷言及本頁。 |
-| `Goal` | 呼叫端能取得五題的實際答案、查無結果或無法判定的原因，並核對來源。 |
-| `Non-Goal` | 通用問答、任意 CAS 查詢、動態選表、多表讀取與通用月份涵蓋偵測。 |
-| `TestCase` | 五題參考答案與不同輸入、空表與資料錯誤、兩個工具的本機傳輸、Bearer、參數拒絕、單次讀取、session 清理及 Q1 回歸。 |
+| `Modify` | Q2–Q6 Handler、Pipeline、讀表介面、MCP 服務與探針、合成與 loopback 測試及本頁。 |
+| `Goal` | 依題意讀取對應月表，交付可核對的答案、來源或判定原因。 |
+| `Non-Goal` | 通用表探索、跨次穩定列識別、從租用紀錄推斷場地可租性。 |
+| `TestCase` | 五題答案、月份與全讀次數、來源、空表、缺表、權限或讀取失敗、Q6 涵蓋，以及啟動設定與舊工具的相容性。 |
 
 ```sh
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
@@ -882,7 +886,7 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 
 Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
 `http://127.0.0.1:8766/mcp`。服務使用官方 `mcp` 1.30.0 的內建 `FastMCP`，
-提供 `search_cas_table(keyword, table_name)` 與 `read_cas_table()`。搜尋工具要求
+既有工具為 `search_cas_table(keyword, table_name)` 與 `read_cas_table()`。搜尋工具要求
 兩個非空白字串，並以設定的表名逐字比對。缺少參數、參數無效或表名未核准時，
 服務在開啟 CAS session 前回 MCP tool error。只傳 `keyword` 的呼叫須改為同時
 傳入 `table_name`。表名查詢限於啟動時指定的單一 `caslib`。
@@ -899,7 +903,13 @@ Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
 `rental_end`、`row_id`、`source_month`，零筆仍保留欄位證據。完整讀表工具接受零參數。
 Handler 使用非空文字欄位、唯一列 ID，以及同屬 `source_month` 的 `YYYY-MM-DD` 起訖日作答。
 
-搜尋與全讀共用 HTTP 服務的一個 CAS 工作執行緒。每次操作會在同一執行緒開啟、
+`read_arena_month(month)` 接受 `2026-01` 至 `2026-11`，在 `MCPServerConfig.caslib` 讀取
+`TAIPEI_ARENA_2026MM`，1 月使用 `TAIPEI_ARENA_202601_V2_UTF8_BOM`。
+回應包含 `caslib`、`table_name`、`columns` 和 `rows`，取自實際觀察到的廠商、租用起始日、
+租用結束日、活動名稱及活動類型。確認缺表或欄位無效時，回應以 `reason` 標記原因，成功時此欄為 `null`。
+`list_arena_months()` 只核對這 11 個固定表名，回傳 `caslib` 及有來源的月份與表名對照 `tables`。
+
+四個工具共用 HTTP 服務的一個 CAS 工作執行緒。每次操作會在同一執行緒開啟、
 查詢並關閉自己的 CAS session。即使呼叫端逾時，已開始的操作仍會完成清理，
 下一筆操作才會開啟自己的 session。
 
@@ -916,9 +926,14 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
   --caslib '<核准 caslib>' --table-name '<核准表名>' --search-column '<搜尋欄位>'
 ```
 
-`--table-name` 指定全表讀取的固定表，也核准該表供具名搜尋。每多核准一張搜尋表，
-就在上述命令加一個 `--approved-table-name '<另一張核准表名>'`。所有核准表須具備
-同一組搜尋欄位。查多個欄位時重複指定 `--search-column`。
+`--table-name` 必填，供 `read_cas_table()` 零參數全讀，也自動核准該表供具名搜尋。
+可重複指定 `--approved-table-name '<另一張核准表名>'` 以追加具名搜尋權限。
+搜尋核准集合由固定表和追加表合成。具名搜尋未登記的表會在開 CAS session 前遭拒。
+查多個欄位時重複指定 `--search-column`，所有搜尋表須具備同一組欄位。
+
+同一個啟動命令也提供月表工具。舉例來說，`TAIPEI_ARENA_202607` 即使未列入搜尋核准集合，
+仍可透過 MCP 工具 `read_arena_month` 傳入 `{"month":"2026-07"}` 讀取。舊全讀、具名搜尋、新月表全讀和
+月份清冊都使用 `--caslib` 設定的唯一資料館。
 
 以下合成範例假設服務的 `caslib` 設為 `approved`、已核准表 `TAIPEI_ARENA_202601_V2`，
 且搜尋欄位為 `event`。同步 MCP 呼叫和 Q1 替身可共用這份請求與回應。

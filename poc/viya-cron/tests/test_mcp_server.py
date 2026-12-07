@@ -25,10 +25,14 @@ from viya_cron.windows_llm.presentation import mcp_server
 from viya_cron.windows_llm.presentation.mcp_server import cli, create_server
 from viya_cron.windows_llm.presentation.mcp_server.dependencies.config import MCPServerConfig
 from viya_cron.windows_llm.presentation.mcp_server.dependencies.container import build_container
+from viya_cron.windows_llm.table_probe import ARENA_MONTH_TABLES, ARENA_RENTAL_COLUMNS
 
 
 _TOOL = "search_cas_table"
 _READ_TOOL = "read_cas_table"
+_MONTH_TOOL = "read_arena_month"
+_COVERAGE_TOOL = "list_arena_months"
+_JULY_TABLE = "TAIPEI_ARENA_202607"
 _TOKEN = "synthetic-test-token"
 _BACKEND_DETAIL = "private backend detail"
 _SEARCH_ARGS = {"keyword": "alpha", "table_name": "events"}
@@ -45,6 +49,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         self.read_error = False
         self.cleanup_error = False
         self.full_table = None
+        self.arena_table = DataFrame(columns=ARENA_RENTAL_COLUMNS)
         config = Config.create({
             "VIYA_CAS_URL": "https://cas.example.invalid",
             "VIYA_CAS_AUTH": "password",
@@ -58,7 +63,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         port = listener.getsockname()[1]
         server = create_server(
             provider, caslib="approved", table_name="events",
-            search_columns=("name",), token=_TOKEN, port=port,
+            search_columns=("name",), token=_TOKEN, port=port, approved_table_names=("events_alt",),
         )
         self.url = f"http://127.0.0.1:{port}/mcp"
         self.http_server = uvicorn.Server(uvicorn.Config(
@@ -89,6 +94,18 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             if self.cleanup_error:
                 raise RuntimeError(_BACKEND_DETAIL)
             return SimpleNamespace(severity=0)
+        if action == "table.tableExists":
+            self.assertEqual(options["caslib"], "approved")
+            self.assertIn(options["name"], ARENA_MONTH_TABLES.values())
+            return _FetchResult(exists=int(options["name"] == _JULY_TABLE))
+        if options.get("table") == {"name": _JULY_TABLE, "caslib": "approved"}:
+            if action == "simple.numRows":
+                return _FetchResult(numrows=0)
+            if action == "table.columnInfo":
+                return _FetchResult(ColumnInfo=DataFrame({"Column": self.arena_table.columns}))
+            self.assertEqual(action, "table.fetch")
+            self.assertNotIn("fetchvars", options)
+            return _FetchResult() if self.arena_table.empty else _FetchResult(Fetch=self.arena_table)
         if self.full_table is not None and self.full_table.empty:
             if action == "simple.numRows":
                 return _FetchResult(numrows=0)
@@ -97,7 +114,8 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             if action == "table.fetch":
                 return _FetchResult()
         self.assertEqual(action, "table.fetch")
-        self.assertEqual(options["table"], {"name": "events", "caslib": "approved"})
+        self.assertEqual(options["table"]["caslib"], "approved")
+        self.assertIn(options["table"]["name"], ("events", "events_alt"))
         if self.read_error:
             raise RuntimeError(_BACKEND_DETAIL)
         if self.full_table is not None:
@@ -117,13 +135,15 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     await session.initialize()
                     yield session
 
-    async def test_lists_both_tools_and_preserves_named_search_response(self) -> None:
+    async def test_lists_tools_and_preserves_named_search_response(self) -> None:
         async with self._client() as client:
             tools = (await client.list_tools()).tools
-            self.assertEqual([tool.name for tool in tools], [_TOOL, _READ_TOOL])
+            self.assertEqual([tool.name for tool in tools], [_TOOL, _READ_TOOL, _MONTH_TOOL, _COVERAGE_TOOL])
             search_schema = tools[0].inputSchema
             self.assertCountEqual(search_schema["required"], ["keyword", "table_name"])
             self.assertEqual(tools[1].inputSchema["properties"], {})
+            self.assertEqual(tools[2].inputSchema["required"], ["month"])
+            self.assertEqual(tools[3].inputSchema["properties"], {})
             for name in ("keyword", "table_name"):
                 self.assertEqual(search_schema["properties"][name]["type"], "string")
             output_schema = tools[0].outputSchema
@@ -195,6 +215,55 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         ])
         self.sessions[0].close.assert_called_once_with()
 
+    async def test_separates_search_approval_from_month_reads_in_one_library(self) -> None:
+        self.arena_table = DataFrame([{
+            "廠商": "Vendor", "租用起始日": 20260701, "租用結束日": 20260702,
+            "活動名稱": "Summer event", "活動類型": "體育", "internal": "private",
+        }])
+        async with self._client() as client:
+            fixed = await client.call_tool(_READ_TOOL)
+            self.assertEqual(fixed.structuredContent["table_name"], "events")
+            for table in ("events", "events_alt"):
+                result = await client.call_tool(_TOOL, dict(_SEARCH_ARGS, table_name=table))
+                self.assertEqual(result.structuredContent["table_name"], table)
+            rejected = await client.call_tool(_TOOL, dict(_SEARCH_ARGS, table_name=_JULY_TABLE))
+            self.assertTrue(rejected.isError)
+            self.assertEqual(len(self.sessions), 3)
+            month = await client.call_tool(_MONTH_TOOL, {"month": "2026-07"})
+            coverage = await client.call_tool(_COVERAGE_TOOL)
+        self.assertEqual(len(self.sessions), 5)
+        self.assertEqual(month.structuredContent, {
+            "caslib": "approved", "table_name": _JULY_TABLE,
+            "columns": list(ARENA_RENTAL_COLUMNS), "reason": None,
+            "rows": [self.arena_table.loc[:, list(ARENA_RENTAL_COLUMNS)].iloc[0].to_dict()],
+        })
+        self.assertEqual(coverage.structuredContent, {
+            "caslib": "approved", "tables": {"2026-07": _JULY_TABLE},
+        })
+        for session, expected in zip(self.sessions[:3], ("events", "events", "events_alt"), strict=True):
+            self.assertEqual(session.retrieve.call_args_list[0].kwargs["table"]["name"], expected)
+        self.assertEqual([call.args[0] for call in self.sessions[3].retrieve.call_args_list], [
+            "table.tableExists", "table.fetch", "session.endsession",
+        ])
+        self.assertEqual(
+            [call.kwargs["name"] for call in self.sessions[4].retrieve.call_args_list[:-1]],
+            list(ARENA_MONTH_TABLES.values()),
+        )
+
+    async def test_empty_month_validates_observed_columns(self) -> None:
+        async with self._client() as client:
+            valid = await client.call_tool(_MONTH_TOOL, {"month": "2026-07"})
+            self.arena_table = self.arena_table.drop(columns="廠商")
+            invalid = await client.call_tool(_MONTH_TOOL, {"month": "2026-07"})
+        self.assertEqual(valid.structuredContent["columns"], list(ARENA_RENTAL_COLUMNS))
+        self.assertEqual(valid.structuredContent["rows"], [])
+        self.assertIsNone(valid.structuredContent["reason"])
+        self.assertEqual(invalid.structuredContent["reason"], "invalid_source_data")
+        for session in self.sessions:
+            self.assertEqual([call.args[0] for call in session.retrieve.call_args_list], [
+                "table.tableExists", "table.fetch", "simple.numRows", "table.columnInfo", "session.endsession",
+            ])
+
     async def test_rejects_invalid_arguments_before_opening_a_session(self) -> None:
         async with self._client() as client:
             for arguments in (
@@ -209,11 +278,21 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             for arguments in ({"keyword": "alpha"}, {"table_name": "different"}, {"months": ["2026-07"]}):
                 with self.subTest(arguments=arguments):
                     self.assertTrue((await client.call_tool(_READ_TOOL, arguments)).isError)
+            for arguments in (
+                {}, {"month": 202607}, {"month": "2026-12"}, {"month": "2026-7"},
+                {"month": "2026-07", "caslib": "approved"},
+                {"month": "2026-07", "table_name": _JULY_TABLE},
+            ):
+                with self.subTest(arguments=arguments):
+                    self.assertTrue((await client.call_tool(_MONTH_TOOL, arguments)).isError)
+            self.assertTrue((await client.call_tool(_COVERAGE_TOOL, {"caslib": "approved"})).isError)
         self.constructor.assert_not_called()
 
     async def test_requires_bearer_authentication_before_opening_a_session(self) -> None:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
-            for name, arguments in ((_TOOL, _SEARCH_ARGS), (_READ_TOOL, {})):
+            for name, arguments in (
+                (_TOOL, _SEARCH_ARGS), (_READ_TOOL, {}), (_MONTH_TOOL, {"month": "2026-07"}), (_COVERAGE_TOOL, {}),
+            ):
                 for headers in ({}, {"Authorization": "Bearer incorrect"}):
                     with self.subTest(name=name, headers=headers):
                         response = await client.post(

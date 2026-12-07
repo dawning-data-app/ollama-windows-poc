@@ -10,8 +10,11 @@ from mcp.client.streamable_http import streamable_http_client
 from pandas import DataFrame
 
 from viya_cron.windows_llm.table_probe import (
+    ARENA_MONTH_TABLES,
+    ArenaMonthMissing,
     CASTableProbeResult,
     CASTableReadResult,
+    InvalidArenaMonthData,
     RENTAL_COLUMNS,
     TableProbe,
     TableReadProbe,
@@ -65,6 +68,42 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         if not set(frame.columns).issubset(RENTAL_COLUMNS):
             raise ValueError("MCP full-table response contains unapproved columns.")
         return CASTableReadResult(caslib, table_name, frame)
+
+    def read_arena_month(self, month: str) -> CASTableReadResult:
+        table_name = ARENA_MONTH_TABLES[month]
+        response = asyncio.run(self._call("read_arena_month", {"month": month}))
+        if not isinstance(response, dict) or (
+            response.get("caslib"), response.get("table_name")
+        ) != (self._caslib, table_name):
+            raise ValueError("MCP response must identify the requested arena month table.")
+
+        match response.get("reason"):
+            case "source_missing":
+                raise ArenaMonthMissing(table_name)
+            case "invalid_source_data":
+                raise InvalidArenaMonthData(table_name)
+            case None:
+                pass
+            case _:
+                raise ValueError("Unrecognized MCP arena month outcome.")
+
+        rows = response.get("rows")
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise ValueError("MCP arena rows must be a list of records.")
+        frame = self._frame(rows, response.get("columns"))
+        return CASTableReadResult(self._caslib, table_name, frame)
+
+    def list_arena_months(self) -> tuple[str, ...]:
+        response = asyncio.run(self._call("list_arena_months", {}))
+        if not isinstance(response, dict) or response.get("caslib") != self._caslib:
+            raise ValueError("MCP coverage must identify the configured CAS library.")
+        tables = response.get("tables")
+        if not isinstance(tables, dict) or any(
+            month not in ARENA_MONTH_TABLES or table_name != ARENA_MONTH_TABLES[month]
+            for month, table_name in tables.items()
+        ):
+            raise ValueError("MCP coverage must identify the expected arena month tables.")
+        return tuple(month for month in ARENA_MONTH_TABLES if month in tables)
 
     def _query(
         self,
