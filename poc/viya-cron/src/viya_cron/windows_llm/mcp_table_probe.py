@@ -52,7 +52,10 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         self, *, caslib: str, table_name: str, keyword: str
     ) -> CASTableProbeResult:
         """Return the matching rows and observed schema for the approved table."""
-        response, rows = self._query(caslib, table_name, "search_cas_table", {"keyword": keyword}, "matched_rows")
+        response, rows = self._query(
+            caslib, table_name, "search_cas_table",
+            {"keyword": keyword, "table_name": table_name}, "matched_rows",
+        )
         columns = response.get("columns", list(rows[0]) if rows else [])
         return CASTableProbeResult(caslib, table_name, self._frame(rows, columns))
 

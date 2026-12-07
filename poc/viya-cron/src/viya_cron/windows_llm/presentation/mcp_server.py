@@ -1,7 +1,11 @@
-"""Serve one approved CAS table as a local, read-only MCP tool."""
+"""Serve approved CAS tables through a local, read-only MCP service."""
 
 import argparse
 import asyncio
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from functools import partial
 import getpass
 from hmac import compare_digest
 import json
@@ -16,6 +20,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pandas import DataFrame
+from starlette.applications import Starlette
 from swat import CAS
 
 from viya_cron.integration.config.loader import Loader
@@ -65,12 +70,40 @@ def _records(frame: DataFrame) -> list[dict[str, object]]:
 
 
 class _CasMCP(FastMCP):
+    _cas_executor: ThreadPoolExecutor | None = None
+
+    def streamable_http_app(self) -> Starlette:
+        app = super().streamable_http_app()
+        mcp_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def lifespan(app: Starlette) -> AsyncIterator[None]:
+            # The transport lifespan is shared by all stateless MCP requests.
+            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="viya-cas")
+            self._cas_executor = executor
+            try:
+                async with mcp_lifespan(app):
+                    yield
+            finally:
+                self._cas_executor = None
+                await asyncio.to_thread(executor.shutdown, cancel_futures=True)
+
+        app.router.lifespan_context = lifespan
+        return app
+
+    async def run_cas[T](self, operation: Callable[[], T]) -> T:
+        executor = self._cas_executor
+        if executor is None:
+            raise RuntimeError("CAS executor requires the HTTP app lifespan.")
+        return await asyncio.get_running_loop().run_in_executor(executor, operation)
+
     async def call_tool(self, name: str, arguments: dict[str, object]):
         # Check raw arguments before FastMCP can coerce or discard fields.
         if name == _SEARCH_TOOL:
-            keyword = arguments.get("keyword")
-            if arguments.keys() != {"keyword"} or not isinstance(keyword, str) or not keyword.strip():
-                raise ToolError("search_cas_table requires one nonblank string argument: keyword.")
+            if arguments.keys() != {"keyword", "table_name"} or any(
+                not isinstance(value, str) or not value.strip() for value in arguments.values()
+            ):
+                raise ToolError("search_cas_table requires nonblank strings for keyword and table_name.")
         if name == _READ_TOOL and arguments:
             raise ToolError("read_cas_table does not accept arguments.")
         return await super().call_tool(name, arguments)
@@ -96,12 +129,16 @@ def create_server(
     search_columns: tuple[str, ...],
     token: str,
     port: int,
+    approved_table_names: tuple[str, ...] = (),
 ) -> FastMCP:
-    """Bind both tools to one table and the caller's on-demand CAS provider."""
+    """Search approved tables and bind full reads to the configured table."""
     if not 1 <= port <= 65535:
         raise ValueError("Port must be between 1 and 65535.")
     if not caslib.strip() or not table_name.strip() or any(not column.strip() for column in search_columns):
         raise ValueError("CAS library, table and search column names must contain nonblank characters.")
+    if any(not name.strip() for name in approved_table_names):
+        raise ValueError("Approved CAS table names must contain nonblank characters.")
+    approved_tables = frozenset((table_name, *approved_table_names))
     searcher = Searcher(columns=search_columns)
     server = _CasMCP(
         "Viya Cron CAS lookup",
@@ -117,7 +154,7 @@ def create_server(
         ),
     )
 
-    def search_in_cas(keyword: str) -> _SearchResult:
+    def search_in_cas(keyword: str, table_name: str) -> _SearchResult:
         with provider.connect() as session:
             probe = CASTableProbe(Adapter(Gateway(session)), searcher)
             result = probe.probe(caslib=caslib, table_name=table_name, keyword=keyword)
@@ -138,10 +175,12 @@ def create_server(
         return {"caslib": caslib, "table_name": table_name, "columns": columns, "rows": rows}
 
     @server.tool(name=_SEARCH_TOOL)
-    async def search_cas_table(keyword: str) -> _SearchResult:
-        """Find literal, case-insensitive keyword matches in the configured CAS table."""
+    async def search_cas_table(keyword: str, table_name: str) -> _SearchResult:
+        """Find literal, case-insensitive keyword matches in the named approved CAS table."""
+        if table_name not in approved_tables:
+            raise ToolError("CAS table is not approved for search.")
         try:
-            return await asyncio.to_thread(search_in_cas, keyword)
+            return await server.run_cas(partial(search_in_cas, keyword, table_name))
         except Exception:
             raise ToolError("CAS table lookup failed.") from None
 
@@ -149,7 +188,7 @@ def create_server(
     async def read_cas_table() -> _ReadResult:
         """Read all rows and available rental columns from the configured CAS table."""
         try:
-            return await asyncio.to_thread(read_in_cas)
+            return await server.run_cas(read_in_cas)
         except Exception:
             raise ToolError("CAS table read failed.") from None
 
@@ -173,7 +212,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--caslib", required=True)
-    parser.add_argument("--table-name", required=True)
+    parser.add_argument("--table-name", required=True, help="Approved table used for full reads.")
+    parser.add_argument(
+        "--approved-table-name", action="append", default=[],
+        help="Additional approved search table. Repeat to approve multiple tables.",
+    )
     parser.add_argument("--search-column", action="append", required=True)
     args = parser.parse_args(argv)
     if not args.input_root.is_absolute() or not args.config.is_absolute():
@@ -194,6 +237,7 @@ def main(argv: list[str] | None = None) -> None:
             search_columns=tuple(args.search_column),
             token=os.environ.get(_TOKEN_ENV, ""),
             port=args.port,
+            approved_table_names=tuple(args.approved_table_name),
         )
     except ValueError as error:
         parser.error(str(error))
