@@ -1,42 +1,29 @@
 """Serve approved CAS tables through a local, read-only MCP service."""
 
-import argparse
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
-import getpass
-from hmac import compare_digest
 import json
-import os
-from pathlib import Path
-import sys
 from typing import TypedDict
-import warnings
 
-from mcp.server.auth.provider import AccessToken, TokenVerifier
-from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pandas import DataFrame
 from starlette.applications import Starlette
 from swat import CAS
 
-from viya_cron.integration.config.loader import Loader
-from viya_cron.integration.config.models import Config
-from viya_cron.integration.connection.factory import Factory
 from viya_cron.integration.connection.protocols import ConnectionProvider
 from viya_cron.integration.table.gateway import Gateway
 from viya_cron.windows_llm.adapter import Adapter
-from viya_cron.windows_llm.searcher import Searcher
 from viya_cron.windows_llm.table_probe import CASTableProbe, RENTAL_COLUMNS
 
-_HOST = "127.0.0.1"
-_SCOPE = "viya-cas:read"
+from .dependencies.config import MCPServerConfig
+from .dependencies.container import HOST, build_container
+
 _SEARCH_TOOL = "search_cas_table"
 _READ_TOOL = "read_cas_table"
-_TOKEN_ENV = "VIYA_CAS_MCP_TOKEN"
 
 
 class _SearchResult(TypedDict):
@@ -109,18 +96,6 @@ class _CasMCP(FastMCP):
         return await super().call_tool(name, arguments)
 
 
-class _BearerVerifier(TokenVerifier):
-    def __init__(self, token: str) -> None:
-        if not token or not token.isascii() or not token.isprintable() or any(char.isspace() for char in token):
-            raise ValueError(f"{_TOKEN_ENV} must contain a nonblank ASCII Bearer token without whitespace.")
-        self._token = token.encode("utf-8")
-
-    async def verify_token(self, token: str) -> AccessToken | None:
-        if compare_digest(self._token, token.encode("utf-8")):
-            return AccessToken(token=token, client_id="viya-cron-mcp", scopes=[_SCOPE])
-        return None
-
-
 def create_server(
     provider: ConnectionProvider[CAS],
     *,
@@ -132,32 +107,29 @@ def create_server(
     approved_table_names: tuple[str, ...] = (),
 ) -> FastMCP:
     """Search approved tables and bind full reads to the configured table."""
-    if not 1 <= port <= 65535:
-        raise ValueError("Port must be between 1 and 65535.")
-    if not caslib.strip() or not table_name.strip() or any(not column.strip() for column in search_columns):
-        raise ValueError("CAS library, table and search column names must contain nonblank characters.")
-    if any(not name.strip() for name in approved_table_names):
-        raise ValueError("Approved CAS table names must contain nonblank characters.")
-    approved_tables = frozenset((table_name, *approved_table_names))
-    searcher = Searcher(columns=search_columns)
+    config = MCPServerConfig(
+        caslib=caslib,
+        table_name=table_name,
+        search_columns=search_columns,
+        token=token,
+        port=port,
+        approved_table_names=approved_table_names,
+    )
+    container = build_container(config, provider)
     server = _CasMCP(
         "Viya Cron CAS lookup",
-        host=_HOST,
-        port=port,
+        host=HOST,
+        port=config.port,
         stateless_http=True,
         json_response=True,
-        token_verifier=_BearerVerifier(token),
-        auth=AuthSettings(
-            issuer_url=f"http://{_HOST}:{port}",
-            resource_server_url=None,
-            required_scopes=[_SCOPE],
-        ),
+        token_verifier=container.token_verifier,
+        auth=container.auth,
     )
 
     def search_in_cas(keyword: str, table_name: str) -> _SearchResult:
-        with provider.connect() as session:
-            probe = CASTableProbe(Adapter(Gateway(session)), searcher)
-            result = probe.probe(caslib=caslib, table_name=table_name, keyword=keyword)
+        with container.provider.connect() as session:
+            probe = CASTableProbe(Adapter(Gateway(session)), container.searcher)
+            result = probe.probe(caslib=config.caslib, table_name=table_name, keyword=keyword)
             columns = _column_names(result.matched_rows)
             rows = _records(result.matched_rows)
         return {
@@ -168,16 +140,21 @@ def create_server(
         }
 
     def read_in_cas() -> _ReadResult:
-        with provider.connect() as session:
-            frame = Adapter(Gateway(session)).fetch(table_name, caslib=caslib)
+        with container.provider.connect() as session:
+            frame = Adapter(Gateway(session)).fetch(config.table_name, caslib=config.caslib)
             columns = [column for column in _column_names(frame) if column in RENTAL_COLUMNS]
             rows = _records(frame.loc[:, columns])
-        return {"caslib": caslib, "table_name": table_name, "columns": columns, "rows": rows}
+        return {
+            "caslib": config.caslib,
+            "table_name": config.table_name,
+            "columns": columns,
+            "rows": rows,
+        }
 
     @server.tool(name=_SEARCH_TOOL)
     async def search_cas_table(keyword: str, table_name: str) -> _SearchResult:
         """Find literal, case-insensitive keyword matches in the named approved CAS table."""
-        if table_name not in approved_tables:
+        if table_name not in config.approved_tables:
             raise ToolError("CAS table is not approved for search.")
         try:
             return await server.run_cas(partial(search_in_cas, keyword, table_name))
@@ -193,57 +170,3 @@ def create_server(
             raise ToolError("CAS table read failed.") from None
 
     return server
-
-
-def _read_password() -> str:
-    if not sys.stdin.isatty():
-        raise ValueError("CAS password input requires an interactive terminal.")
-    try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", getpass.GetPassWarning)
-            return getpass.getpass("SAS Viya password: ")
-    except (getpass.GetPassWarning, EOFError, OSError, KeyboardInterrupt):
-        raise ValueError("Unable to read the CAS password without echo.") from None
-
-
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--input-root", type=Path, required=True)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--port", type=int, required=True)
-    parser.add_argument("--caslib", required=True)
-    parser.add_argument("--table-name", required=True, help="Approved table used for full reads.")
-    parser.add_argument(
-        "--approved-table-name", action="append", default=[],
-        help="Additional approved search table. Repeat to approve multiple tables.",
-    )
-    parser.add_argument("--search-column", action="append", required=True)
-    args = parser.parse_args(argv)
-    if not args.input_root.is_absolute() or not args.config.is_absolute():
-        parser.error("--input-root and --config must be absolute paths.")
-    try:
-        config = Config.create(Loader.load(args.config))
-        with (args.input_root / config.ca_path).open("rb") as ca_file:
-            if not ca_file.read(1):
-                raise ValueError("Empty CA file.")
-    except (OSError, ValueError):
-        parser.error("CAS configuration or CA file is invalid or unreadable.")
-    try:
-        provider = Factory(CAS, input_root=args.input_root).create(config, _read_password())
-        server = create_server(
-            provider,
-            caslib=args.caslib,
-            table_name=args.table_name,
-            search_columns=tuple(args.search_column),
-            token=os.environ.get(_TOKEN_ENV, ""),
-            port=args.port,
-            approved_table_names=tuple(args.approved_table_name),
-        )
-    except ValueError as error:
-        parser.error(str(error))
-
-    server.run(transport="streamable-http")
-
-
-if __name__ == "__main__":
-    main()
