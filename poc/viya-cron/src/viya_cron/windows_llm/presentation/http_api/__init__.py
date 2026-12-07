@@ -2,13 +2,11 @@
 
 from .app import create_app
 from .dependencies.config import MCPClientConfig, OpenCodeClientConfig
-from .router import QuestionConclusion, QuestionProcessor, get_question_processor
+from .router import QuestionConclusion
 
 __all__ = [
     "MCPClientConfig",
     "OpenCodeClientConfig",
     "QuestionConclusion",
-    "QuestionProcessor",
     "create_app",
-    "get_question_processor",
 ]

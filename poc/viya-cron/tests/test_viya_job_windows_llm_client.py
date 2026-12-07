@@ -1,16 +1,17 @@
 """Verify the Viya caller against the Windows LLM API and transport failures."""
 
 import asyncio
-import json
 import socket
 import unittest
 from collections.abc import Callable
-from unittest.mock import Mock
+from contextlib import asynccontextmanager
+from unittest.mock import Mock, patch
 
 import httpx
 import uvicorn
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from mcp import ClientSession
+from mcp.types import CallToolResult
 
 from viya_cron.viya_job.config import WindowsLLMClientConfig
 from viya_cron.viya_job.windows_llm_client import (
@@ -19,14 +20,13 @@ from viya_cron.viya_job.windows_llm_client import (
     WindowsLLMClient,
     WindowsLLMClientError,
 )
+from viya_cron.windows_llm.agent import Agent
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
-    QuestionConclusion,
-    QuestionProcessor,
     create_app,
-    get_question_processor,
 )
+from viya_cron.windows_llm.presentation.http_api.dependencies import get_opencode_agent, providers
 
 
 _TOKEN = "synthetic-windows-api-token"
@@ -171,23 +171,35 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             opencode_client_config=OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test"),
             mcp_client_config=MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token"),
         )
-        processor = Mock(spec=QuestionProcessor)
-        processor.run.return_value = QuestionConclusion("Q1", _CONCLUSION)
-        app.dependency_overrides[get_question_processor] = lambda: processor
+        agent = Mock(spec=Agent)
+        session = Mock(spec=ClientSession)
+        app.dependency_overrides[get_opencode_agent] = lambda: agent
         received = []
+
+        @asynccontextmanager
+        async def open_session(_config):
+            yield session
+
+        self.enterContext(patch.object(providers, "open_mcp_session", open_session))
+        answers = {
+            AnswerState.ANSWERED: _CONCLUSION,
+            AnswerState.NO_MATCH: "查無符合條件的資料。",
+            AnswerState.INDETERMINATE: "資料不足，無法判定。",
+        }
+        row = {
+            "event": "2026Energy演唱會",
+            "vendor": "合成廠商",
+            "event_type": "演唱會",
+            "rental_start": "2026-01-01",
+            "rental_end": "2026-01-02",
+            "row_id": "synthetic",
+        }
+        table = {"caslib": "Synthetic", "table_name": "TAIPEI_ARENA_202601_V2", "columns": list(row)}
 
         @app.middleware("http")
         async def capture_request(request: Request, call_next):
             received.append((request.method, request.url.path, request.headers, await request.json()))
-            response = await call_next(request)
-            if response.status_code != 200:
-                return response
-
-            # Supply the planned success field in the test until FastAPI emits it.
-            body = b"".join([chunk async for chunk in response.body_iterator])
-            payload = json.loads(body)
-            payload.setdefault("answer_state", "Answered")
-            return JSONResponse(payload)
+            return await call_next(request)
 
         listener = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
         listener.bind(("127.0.0.1", 0))
@@ -220,25 +232,38 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(WindowsLLMClientError) as denied:
                 await asyncio.to_thread(denied_client.answer, "Q1")
             self.assertEqual(denied.exception.status_code, 401)
-            processor.run.assert_not_called()
+            session.call_tool.assert_not_awaited()
+            agent.generate.assert_not_awaited()
 
             with self.assertRaises(WindowsLLMClientError) as invalid:
                 await asyncio.to_thread(client.answer, "Q2")
             self.assertEqual(invalid.exception.status_code, 422)
-            processor.run.assert_not_called()
+            session.call_tool.assert_not_awaited()
+            agent.generate.assert_not_awaited()
 
-            answer = await asyncio.to_thread(client.answer, "Q1")
-            self.assertEqual(answer, WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
-            processor.run.assert_called_once_with("Q1")
+            for state, lookup in (
+                (AnswerState.ANSWERED, CallToolResult(content=[], structuredContent=table | {"matched_rows": [row]})),
+                (AnswerState.NO_MATCH, CallToolResult(content=[], structuredContent=table | {"matched_rows": []})),
+                (AnswerState.INDETERMINATE, CallToolResult(content=[], isError=True)),
+            ):
+                with self.subTest(state=state):
+                    session.call_tool.return_value = lookup
+                    agent.generate.return_value = answers[state]
+                    answer = await asyncio.to_thread(client.answer, "Q1")
+                    self.assertEqual(answer, WindowsLLMAnswer("Q1", answers[state], state))
+                    self.assertEqual(agent.generate.await_args.args[0].status.value, state.value)
 
-            app.dependency_overrides.clear()
-            with self.assertRaises(WindowsLLMClientError) as unwired:
+            agent.generate.side_effect = RuntimeError("private generation detail")
+            with self.assertRaises(WindowsLLMClientError) as generation_error:
                 await asyncio.to_thread(client.answer, "Q1")
-            self.assertEqual(unwired.exception.status_code, 500)
-            processor.run.assert_called_once_with("Q1")
+            self.assertEqual(generation_error.exception.status_code, 500)
+            expected_arguments = {"table_name": table["table_name"], "keyword": row["event"]}
+            self.assertEqual(session.call_tool.await_count, 4)
+            for record in session.call_tool.await_args_list:
+                self.assertEqual(record.args, ("search_cas_table", expected_arguments))
             self.assertFalse(http_client.is_closed)
 
-        self.assertEqual(len(received), 4)
+        self.assertEqual(len(received), 6)
         method, path, headers, body = received[2]
         self.assertEqual((method, path, body), ("POST", "/v1/answers", {"question_id": "Q1"}))
         self.assertCountEqual(headers.keys(), ("host", "content-length", "authorization", "content-type"))

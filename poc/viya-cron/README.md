@@ -52,7 +52,7 @@ src/viya_cron/
 
 ## Windows LLM cron HTTP 契約
 
-首期透過同步 `POST /v1/answers` 驗收 Q1 請求。測試以 processor 替身驗證同題號和繁中結論的往返。 [HTTP 契約及驗收命令](src/viya_cron/windows_llm/presentation/http-contract.md)
+Viya Cron 透過同步 `POST /v1/answers` 呼叫 Q1，取得原題號、繁中結論與 `answer_state`。以下各節記錄 HTTP 接線的分階段工作契約。 [HTTP 契約及驗收命令](src/viya_cron/windows_llm/presentation/http-contract.md)
 
 | 欄位 | `python-implementation` topic 邊界 |
 | --- | --- |
@@ -156,11 +156,11 @@ allowlist 留待部署驗證。HTTP 錯誤透過 `WindowsLLMClientError.status_c
 `WindowsLLMAnswer.answer_state` 為必填的 Viya 端 `AnswerState`。
 成功回應需包含 `answer_state`，值為 `Answered`、`NoMatch`、
 `Indeterminate` 或 `Failed`。欄位缺漏、為 `null` 或不在此清單時，
-Client 會回報 `WindowsLLMClientError`。FastAPI 成功回應的欄位接線由
-Windows LLM 端後續補上。
+Client 會回報 `WindowsLLMClientError`。Windows LLM 的 Q1 成功回應使用
+`Answered`、`NoMatch`、`Indeterminate`。
 
-在 `poc/viya-cron/` 執行以下命令。測試自行啟動本機 FastAPI，注入 Q1
-processor 替身，並在測試中提供新的成功回應欄位。
+在 `poc/viya-cron/` 執行以下命令。測試透過 Uvicorn 啟動正式 FastAPI 路由，
+替換 MCP 與 OpenCode 的外部呼叫，並從 Viya Client 核對實際回傳的三欄。
 
 ```sh
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
@@ -405,7 +405,7 @@ Client 先嘗試中止再刪除。中止與刪除各限 5 秒。即使等候清�
 
 ### Q1 HTTP 作答的 `python-implementation` 工作契約
 
-目前交付 OpenCode async。Q1 處理器將在 MCP 提供依表名查詢的契約後接入。
+本節記錄先前 OpenCode async 的交付邊界。當時 Q1 處理器留待 MCP 具名查詢契約確立後接入。
 Q1 指向 `TAIPEI_ARENA_202601_V2`，固定 caslib 與可讀表由 MCP server 管理。
 
 | 欄位 | Topic 邊界 |
@@ -419,6 +419,22 @@ Q1 指向 `TAIPEI_ARENA_202601_V2`，固定 caslib 與可讀表由 MCP server �
 | `Goal` | OpenCode 完成作答並確認 session 刪除。接入 Q1 後，在同次 HTTP 回應回傳原題號與繁中結論。 |
 | `Non-Goal` | 新 HTTP 欄位、提示詞改版、資料遷移與正式表欄位映射。 |
 | `TestCase` | Async 作答、逾時或取消時的有界清理、並行隔離、lifespan 與既有 HTTP 回歸。Q1 接線待以合成六欄表、loopback MCP 與本機 OpenCode 驗收。 |
+
+### Q1 非同步 HTTP 接線的 `python-implementation` 工作契約
+
+Viya Client 經 `POST /v1/answers` 呼叫 Q1。Windows LLM 以 `TAIPEI_ARENA_202601_V2` 和 `2026Energy演唱會` 呼叫具名 MCP 查詢，共用既有 Q1 判定，再等待 OpenCode 產文及清理。MCP 管理核准表與 `caslib`，Windows LLM 核對表名並採用回傳來源。替身往返可先驗收，真實往返使用合成六欄表並依賴具名 MCP topic。
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 固定 Q1 定義、非同步 MCP 查表、共用判定、OpenCode 產文、正式 FastAPI 接線、三欄契約及本機驗收。 |
+| `Out-Of-Scope` | MCP Server 具名工具與授權、動態選表、Q2–Q6 HTTP 接線、提示詞改版、CAS 回寫、正式 CAS 資料驗收、排程、跨主機 HTTPS 與部署。 |
+| `ReadOnly` | 固定題庫、Viya Client、同步 `MCPTableProbe` 與 `AnswerPipeline`、OpenCode Agent 與 Client、MCP Server、CAS 整合及依賴鎖定。 |
+| `Written` | Windows LLM 的 `async_mcp_table_probe.py` 與 `questions/q1/async_answer.py`。 |
+| `Deleted` | 無。 |
+| `Modify` | Q1 handler、HTTP router、套件匯出、resource providers、HTTP 契約、兩支 HTTP／Viya Client 測試及本頁。 |
+| `Goal` | Viya Cron 在同一次 HTTP 回應取得原題號、非空白繁中結論與 `Answered`、`NoMatch` 或 `Indeterminate`。 |
+| `Non-Goal` | 通用問答、批次作答、背景作業、資料遷移及 MatchRows artifact。 |
+| `TestCase` | 三種狀態、具名查詢參數與來源、MCP 失敗、OpenCode 失敗、無效請求零下游呼叫、替身往返、同步回歸及真實服務往返。 |
 
 ### OpenCode Agent 的 `python-implementation` 工作契約
 

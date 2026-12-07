@@ -1,8 +1,7 @@
-"""Verify the Windows LLM HTTP contract without a real question processor."""
+"""Verify the Windows LLM HTTP contract with local outbound substitutes."""
 
 import asyncio
 import os
-import socket
 import unittest
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -10,23 +9,22 @@ from typing import Annotated
 from unittest.mock import AsyncMock, Mock, call, patch
 
 import httpx
-import uvicorn
 from anyio import create_memory_object_stream
 from fastapi import Depends
 from fastapi.testclient import TestClient
 from mcp import ClientSession, McpError
+from mcp.types import CallToolResult
 
+from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.windows_llm.agent import Agent, AgentContext
-from viya_cron.windows_llm.answer_pipeline import AnswerResult, AnswerStatus
+from viya_cron.windows_llm.answer_pipeline import AnswerReason, AnswerResult, AnswerSource, AnswerStatus
+from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
-    QuestionConclusion,
-    QuestionProcessor,
     create_app,
-    get_question_processor,
 )
 from viya_cron.windows_llm.presentation.http_api import app as http_api_app
 from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
@@ -47,7 +45,19 @@ _TOKEN = "synthetic-http-token"
 _HEADERS = {"Authorization": f"Bearer {_TOKEN}"}
 _REQUEST = {"question_id": "Q1"}
 _CONCLUSION = "這是一則用於驗證往返的繁體中文結論。"
-_RESPONSE = {"question_id": "Q1", "conclusion": _CONCLUSION}
+_RESPONSE = {"question_id": "Q1", "conclusion": _CONCLUSION, "answer_state": "Answered"}
+_TABLE = "TAIPEI_ARENA_202601_V2"
+_CASLIB = "ObservedArena"
+_ROW = {
+    "event": "2026Energy演唱會",
+    "rental_start": "2025-12-31",
+    "rental_end": "2026-01-01",
+    "vendor": "合成廠商",
+    "event_type": "演唱會",
+    "row_id": "synthetic-q1",
+}
+_LOOKUP = {"caslib": _CASLIB, "table_name": _TABLE, "columns": list(_ROW), "matched_rows": [_ROW]}
+_TOOL_ARGS = {"table_name": _TABLE, "keyword": _ROW["event"]}
 _OPENCODE_CLIENT_CONFIG = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
 _MCP_CLIENT_CONFIG = MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token")
 
@@ -134,118 +144,184 @@ class WindowsLLMAppConstructionTests(unittest.TestCase):
 class WindowsLLMHTTPTests(unittest.TestCase):
     def setUp(self) -> None:
         self.app = _make_app()
-        self.processor = Mock(spec=QuestionProcessor)
-        self.processor.run.return_value = QuestionConclusion("Q1", _CONCLUSION)
-        self.app.dependency_overrides[get_question_processor] = lambda: self.processor
+        self.agent = Mock(spec=Agent)
+        self.agent.generate.return_value = _CONCLUSION
+        self.app.dependency_overrides[get_opencode_agent] = lambda: self.agent
+        self.session = Mock(spec=ClientSession)
+        self.session.call_tool.return_value = CallToolResult(content=[], structuredContent=_LOOKUP)
+        self.session_closed = Mock()
+
+        @asynccontextmanager
+        async def open_session(_config):
+            try:
+                yield self.session
+            finally:
+                self.session_closed()
+
+        self.enterContext(patch.object(providers, "open_mcp_session", open_session))
         self.client = self.enterContext(TestClient(self.app))
 
-    def test_valid_request_returns_the_original_conclusion_and_dispatches_once(self) -> None:
+    def test_valid_request_preserves_conclusion_and_source(self) -> None:
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), _RESPONSE)
-        self.processor.run.assert_called_once_with("Q1")
+        self.session.call_tool.assert_awaited_once_with("search_cas_table", _TOOL_ARGS)
+        self.session_closed.assert_called_once_with()
+        self.agent.generate.assert_awaited_once()
+        result, context = self.agent.generate.await_args.args
+        self.assertEqual(result.source, AnswerSource(_CASLIB, _TABLE, _ROW["row_id"]))
+        self.assertEqual(result.answer.vendor, _ROW["vendor"])
+        self.assertEqual(context, AgentContext(QUESTION_PROMPTS[0].text))
+
+    def test_success_openapi_declares_required_fields_and_three_states(self) -> None:
+        schema = self.app.openapi()["components"]["schemas"]["QuestionConclusion"]
+        self.assertCountEqual(schema["required"], _RESPONSE.keys())
+        self.assertCountEqual(schema["properties"]["answer_state"]["enum"], (
+            "Answered", "NoMatch", "Indeterminate",
+        ))
 
     def test_authentication_runs_before_json_parsing(self) -> None:
-        for credentials in ({}, {"Authorization": "Bearer invalid"}):
-            with self.subTest(credentials=credentials):
-                response = self.client.post(
-                    _PATH,
-                    headers={"Content-Type": "application/json", **credentials},
-                    content="{",
+        with patch.object(providers, "open_mcp_session") as connect:
+            for credentials in ({}, {"Authorization": "Bearer invalid"}):
+                with self.subTest(credentials=credentials):
+                    response = self.client.post(
+                        _PATH,
+                        headers={"Content-Type": "application/json", **credentials},
+                        content="{",
+                    )
+                    self.assertEqual(response.status_code, 401)
+                    self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
+                    self.assertEqual(response.json(), {"detail": "unauthorized"})
+            connect.assert_not_called()
+        self.agent.generate.assert_not_awaited()
+
+    def test_invalid_requests_do_not_connect_or_generate(self) -> None:
+        with patch.object(providers, "open_mcp_session") as connect:
+            for body in ({}, {"question_id": "Q2"}, {"question_id": "Q1", "extra": True}):
+                with self.subTest(body=body):
+                    response = self.client.post(_PATH, headers=_HEADERS, json=body)
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(response.json(), {"detail": "invalid_request"})
+            response = self.client.post(
+                _PATH, headers={"Content-Type": "application/json", **_HEADERS}, content="{"
+            )
+            self.assertEqual(response.status_code, 422)
+            self.assertEqual(response.json(), {"detail": "invalid_request"})
+            connect.assert_not_called()
+        self.agent.generate.assert_not_awaited()
+
+    def test_lookup_outcomes_preserve_source_and_domain_reason(self) -> None:
+        for name, response_payload, expected_state, expected_reason in (
+            ("empty", _LOOKUP | {"matched_rows": []}, AnswerStatus.NO_MATCH, None),
+            ("other event", _LOOKUP | {"matched_rows": [_ROW | {"event": "其他活動"}]}, AnswerStatus.NO_MATCH, None),
+            ("multiple", _LOOKUP | {"matched_rows": [_ROW, _ROW | {"row_id": "second"}]},
+             AnswerStatus.INDETERMINATE, AnswerReason.MULTIPLE_MATCHES),
+            ("missing business columns", _LOOKUP | {"columns": ["event"], "matched_rows": []},
+             AnswerStatus.INDETERMINATE, AnswerReason.INVALID_SOURCE_DATA),
+            ("bad row keys", _LOOKUP | {"matched_rows": [{"event": _ROW["event"]}]},
+             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
+            ("other table", _LOOKUP | {"table_name": "INVALID"},
+             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
+            ("blank source", _LOOKUP | {"caslib": " "},
+             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
+            ("duplicate columns", _LOOKUP | {"columns": [*_ROW, "event"]},
+             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
+            ("missing structured result", None, AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
+        ):
+            with self.subTest(name=name):
+                self.session.call_tool.return_value = CallToolResult(
+                    content=[], structuredContent=response_payload
                 )
+                response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
 
-                self.assertEqual(response.status_code, 401)
-                self.assertEqual(response.headers["WWW-Authenticate"], "Bearer")
-                self.assertEqual(response.json(), {"detail": "unauthorized"})
-        self.processor.run.assert_not_called()
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["answer_state"], expected_state.value)
+                result, _ = self.agent.generate.await_args.args
+                self.assertEqual(result.reason, expected_reason)
+                self.assertEqual(result.source, (
+                    None if expected_reason is AnswerReason.QUERY_FAILED else AnswerSource(_CASLIB, _TABLE)
+                ))
 
-    def test_invalid_requests_do_not_dispatch(self) -> None:
-        for body in ({}, {"question_id": "Q2"}, {"question_id": "Q1", "extra": True}):
-            with self.subTest(body=body):
-                response = self.client.post(_PATH, headers=_HEADERS, json=body)
+    def test_mcp_tool_error_is_indeterminate(self) -> None:
+        self.session.call_tool.return_value = CallToolResult(content=[], isError=True)
 
-                self.assertEqual(response.status_code, 422)
-                self.assertEqual(response.json(), {"detail": "invalid_request"})
-        response = self.client.post(
-            _PATH, headers={"Content-Type": "application/json", **_HEADERS}, content="{"
+        response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+
+        self.assertEqual(response.json()["answer_state"], "Indeterminate")
+        self.session_closed.assert_called_once_with()
+        self.assertIs(self.agent.generate.await_args.args[0].reason, AnswerReason.QUERY_FAILED)
+
+    def test_mcp_initialization_and_tool_timeouts_are_indeterminate(self) -> None:
+        def unavailable(_config):
+            raise ExceptionGroup("MCP initialization failed", [httpx.ConnectError("private URL")])
+
+        with patch.object(providers, "open_mcp_session", unavailable):
+            response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+        self.assertEqual(response.json()["answer_state"], "Indeterminate")
+        self.session.call_tool.assert_not_awaited()
+        self.assertIs(self.agent.generate.await_args.args[0].reason, AnswerReason.QUERY_FAILED)
+
+        async def stalls(*_args):
+            await asyncio.Event().wait()
+
+        self.app.dependency_overrides[get_mcp_client_config] = lambda: MCPClientConfig(
+            url=_MCP_CLIENT_CONFIG.url, token=_MCP_CLIENT_CONFIG.token, timeout=0.025
         )
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(response.json(), {"detail": "invalid_request"})
-        self.processor.run.assert_not_called()
+        self.session.call_tool.side_effect = stalls
+        response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+        self.assertEqual(response.json()["answer_state"], "Indeterminate")
+        self.session_closed.assert_called_once_with()
+        self.assertIs(self.agent.generate.await_args.args[0].reason, AnswerReason.QUERY_FAILED)
 
-    def test_unconfigured_provider_preserves_validation_errors(self) -> None:
-        self.app.dependency_overrides.clear()
-
-        invalid = self.client.post(_PATH, headers=_HEADERS, json={})
-        valid = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
-
-        self.assertEqual(invalid.status_code, 422)
-        self.assertEqual(invalid.json(), {"detail": "invalid_request"})
-        self.assertEqual(valid.status_code, 500)
-        self.assertEqual(valid.json(), {"detail": "internal_error"})
-        self.processor.run.assert_not_called()
-
-    def test_processing_error_is_masked(self) -> None:
-        self.processor.run.side_effect = RuntimeError("private processor detail")
+    def test_generation_error_is_masked(self) -> None:
+        self.agent.generate.side_effect = RuntimeError("private generation detail")
 
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
 
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json(), {"detail": "internal_error"})
-        self.processor.run.assert_called_once_with("Q1")
+        self.session_closed.assert_called_once_with()
 
-    def test_invalid_results_are_masked(self) -> None:
-        for result in (QuestionConclusion("Q2", _CONCLUSION), QuestionConclusion("Q1", " ")):
-            with self.subTest(result=result):
-                self.processor.run.reset_mock(return_value=True)
-                self.processor.run.return_value = result
+    def test_invalid_conclusions_are_masked(self) -> None:
+        for conclusion in (" ", None, 123):
+            with self.subTest(conclusion=conclusion):
+                self.agent.generate.return_value = conclusion
 
                 response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
 
                 self.assertEqual(response.status_code, 500)
                 self.assertEqual(response.json(), {"detail": "internal_error"})
-                self.processor.run.assert_called_once_with("Q1")
 
 
-class WindowsLLMHTTPLoopbackTests(unittest.IsolatedAsyncioTestCase):
-    async def test_uvicorn_loopback(self) -> None:
-        with patch.dict(os.environ, {_TOKEN_ENV: _TOKEN}):
-            app = bootstrap_app(
-                opencode_client_config=_OPENCODE_CLIENT_CONFIG,
-                mcp_client_config=_MCP_CLIENT_CONFIG,
-            )
-        processor = Mock(spec=QuestionProcessor)
-        processor.run.return_value = QuestionConclusion("Q1", _CONCLUSION)
-        app.dependency_overrides[get_question_processor] = lambda: processor
+class WindowsLLMAsyncResourceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancelled_mcp_call_releases_the_session(self) -> None:
+        entered = asyncio.Event()
+        closed = asyncio.Event()
+        session = Mock(spec=ClientSession)
 
-        listener = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
-        listener.bind(("127.0.0.1", 0))
-        port = listener.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(
-            app, access_log=False, log_level="error", timeout_graceful_shutdown=3,
-        ))
-        server_task = asyncio.create_task(server.serve(sockets=[listener]))
-        self.addAsyncCleanup(self._stop_server, server, server_task)
-        async with asyncio.timeout(5):
-            while not server.started:
-                if server_task.done():
-                    server_task.result()
-                    self.fail("Uvicorn exited before becoming ready.")
-                await asyncio.sleep(0.01)
+        async def stalls(*_args):
+            entered.set()
+            await asyncio.Event().wait()
 
-        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
-            denied = await client.post(_PATH, json=_REQUEST)
-            response = await client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+        @asynccontextmanager
+        async def open_session():
+            try:
+                yield session
+            finally:
+                closed.set()
 
-        self.assertEqual(denied.status_code, 401)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), _RESPONSE)
-        processor.run.assert_called_once_with("Q1")
+        session.call_tool.side_effect = stalls
+        probe = AsyncMCPTableProbe(open_session=open_session, timeout=5)
 
-    async def _stop_server(self, server: uvicorn.Server, task: asyncio.Task) -> None:
-        server.should_exit = True
-        await asyncio.wait_for(task, 5)
+        async with asyncio.timeout(2):
+            task = asyncio.create_task(probe.probe(table_name=_TABLE, keyword=_ROW["event"]))
+            await entered.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        self.assertTrue(closed.is_set())
 
     async def test_overlapping_agent_requests_keep_their_opencode_sessions_separate(self) -> None:
         config = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test")

@@ -1,26 +1,26 @@
 """Request validation, dispatch, and responses for the answer endpoint."""
 
-from dataclasses import dataclass
-from typing import Annotated, Literal, Protocol
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
+
+from viya_cron.windows_llm.answer_pipeline import AnswerStatus
+from viya_cron.windows_llm.questions.q1.async_answer import Q1AnswerService
+
+from .dependencies.providers import get_q1_answer_service
 
 
 ANSWERS_PATH = "/v1/answers"
 router = APIRouter()
 
 
-@dataclass(frozen=True)
-class QuestionConclusion:
+class QuestionConclusion(BaseModel):
     question_id: str
     conclusion: str
-
-
-class QuestionProcessor(Protocol):
-    def run(self, question_id: str) -> QuestionConclusion:
-        """Return a natural-language conclusion in Traditional Chinese."""
-        ...
+    answer_state: Literal[
+        AnswerStatus.ANSWERED, AnswerStatus.NO_MATCH, AnswerStatus.INDETERMINATE
+    ]
 
 
 class _QuestionRequest(BaseModel):
@@ -33,11 +33,6 @@ class _ErrorResponse(BaseModel):
     detail: str
 
 
-def get_question_processor() -> QuestionProcessor | None:
-    """Provide the processor when application wiring is available."""
-    return None
-
-
 @router.post(
     ANSWERS_PATH,
     responses={
@@ -46,21 +41,18 @@ def get_question_processor() -> QuestionProcessor | None:
         500: {"model": _ErrorResponse},
     },
 )
-def answer(
+async def answer(
     request: _QuestionRequest,
-    processor: Annotated[QuestionProcessor | None, Depends(get_question_processor)],
+    service: Annotated[Q1AnswerService, Depends(get_q1_answer_service)],
 ) -> QuestionConclusion:
-    if processor is None:
-        raise HTTPException(status_code=500, detail="internal_error")
     try:
-        result = processor.run(request.question_id)
+        result, conclusion = await service.answer()
+        if not isinstance(conclusion, str) or not conclusion.strip():
+            raise ValueError("OpenCode returned no usable conclusion.")
+        return QuestionConclusion(
+            question_id=request.question_id,
+            conclusion=conclusion,
+            answer_state=result.status.value,
+        )
     except Exception:
         raise HTTPException(status_code=500, detail="internal_error") from None
-    if (
-        not isinstance(result, QuestionConclusion)
-        or result.question_id != request.question_id
-        or not isinstance(result.conclusion, str)
-        or not result.conclusion.strip()
-    ):
-        raise HTTPException(status_code=500, detail="internal_error")
-    return result
