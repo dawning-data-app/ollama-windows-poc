@@ -392,6 +392,21 @@ Viya 呼叫端先建立並管理同步 `httpx.Client`，再與 `WindowsLLMClient
 
 PR #35 於 2026-12-07 10:28:15（UTC+8）合併至 `main` 並關閉，合併提交為 `5e9bab1`，驗收 tag 為 `viya-cron-http-client-v0.1.0`。 [PR #35](https://github.com/dawning-data-app/ollama-windows-poc/pull/35) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-http-client-v0.1.0)
 
+## SAS Viya Cron 具名唯讀 CAS MCP
+
+`search_cas_table(keyword, table_name)` 要求非空白的關鍵字及表名，並在單一 `caslib` 查詢啟動設定核准的表。同步 `MCPTableProbe` 傳出表名並核對回應來源。搜尋成功仍回傳 `caslib`、`table_name`、`columns` 與 `matched_rows`，零筆保留表來源與欄名。零參數 `read_cas_table()` 沿用啟動時指定的固定表。 [MCP 操作說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 具名查詢與拒絕 | 通過。同一個 loopback MCP Server 使用兩張合成核准表，以相同關鍵字驗證不同命中列、正確表來源、具名零筆的欄名，以及同步 Probe 實際送出的參數。漏傳、無效及未核准表名都回 MCP 工具錯誤，且開啟零個 CAS session。 [服務測試](../poc/viya-cron/tests/test_mcp_server.py) · [整合測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| 搜尋逾時與 CAS 清理 | 通過。以 `9427d5c` 的 Server 重現首個 session 關閉前全讀就開啟第二個 session。修正後，搜尋與全讀共用 HTTP lifespan 管理的單一工作執行緒。測試確認首筆 `close()` 完成後全讀才開啟 session，兩筆查詢與清理皆在同一執行緒完成，HTTP 服務停止後該執行緒也已停止。 [補測提交](https://github.com/dawning-data-app/ollama-windows-poc/commit/85af07561251cd8459db891f519261cb271e9a6a) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `85af075` 與實際合併提交 `2a9315e` 各通過 `uv lock --offline --check` 及 200 項完整離線測試。 |
+| Codex Code Review | 已審查 PR 最終提交 `85af075`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/36#issuecomment-7471084082) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12` 與合成 CAS 資料。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。正式 CAS、Windows 實機及 Q1 async 接線另行驗收。
+
+PR #36 於 2026-12-07 11:46:27（UTC+8）合併至 `main` 並關閉，合併提交為 `2a9315e`，驗收 tag 為 `viya-cron-cas-mcp-named-search-v0.1.0`。 [PR #36](https://github.com/dawning-data-app/ollama-windows-poc/pull/36) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-named-search-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
