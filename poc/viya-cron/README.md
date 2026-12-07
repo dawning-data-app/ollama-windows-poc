@@ -897,8 +897,11 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 
 | 工具 | 請求 | 成功回應 |
 | --- | --- | --- |
-| `read_cas_table` | 非空白字串 `table_name` | `caslib`、`table_name`、完整原始欄名 `columns` 及原始資料列 `rows`。 |
-| `cas_table_exists` | 非空白字串 `table_name` | `caslib`、`table_name`、布林值 `exists`。 |
+| `read_cas_table` | 非空白字串 `table_name` | `table_name`、完整原始欄名 `columns` 及原始資料列 `rows`。 |
+| `cas_table_exists` | 非空白字串 `table_name` | `table_name`、布林值 `exists`。 |
+
+成功回應省略 `caslib`。呼叫端依 `table_name` 核對回應，查詢來源的 `caslib` 取自本機設定。
+請配對更新 MCP Server 與 `MCPTableProbe`。
 
 兩個工具都只接受 `table_name`，額外傳入 `caslib`、欄位或其他參數會在開啟 CAS session 前
 收到 MCP tool error。全表讀取保留 CAS 回傳的欄位與順序，日期時間序列化為 ISO 8601，

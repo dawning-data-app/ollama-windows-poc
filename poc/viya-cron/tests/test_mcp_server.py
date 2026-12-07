@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
+import json
 import os
 from pathlib import Path
 import socket
@@ -16,6 +17,7 @@ from unittest.mock import Mock, patch
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult, TextContent
 from pandas import DataFrame, Timestamp
 import uvicorn
 
@@ -129,20 +131,18 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             for tool in tools:
                 self.assertEqual(tool.inputSchema["required"], ["table_name"])
                 self.assertEqual(tool.inputSchema["properties"]["table_name"]["type"], "string")
-            self.assertEqual(
-                set(tools[0].outputSchema["required"]), {"caslib", "table_name", "columns", "rows"},
-            )
-            self.assertEqual(
-                set(tools[1].outputSchema["required"]), {"caslib", "table_name", "exists"},
-            )
+            for tool, fields in zip(tools, (
+                {"table_name", "columns", "rows"}, {"table_name", "exists"},
+            ), strict=True):
+                self.assertEqual(set(tool.outputSchema["required"]), fields)
+                self.assertEqual(set(tool.outputSchema["properties"]), fields)
         self.constructor.assert_not_called()
 
     async def test_read_preserves_the_raw_columns_rows_and_exact_table_name(self) -> None:
         async with self._client() as client:
             result = await client.call_tool(_READ_TOOL, _REQUEST)
-        self.assertFalse(result.isError)
-        self.assertEqual(result.structuredContent, {
-            "caslib": "approved", "table_name": _TABLE, "columns": ["label", "start", "quantity"],
+        self._assert_tool_result(result, {
+            "table_name": _TABLE, "columns": ["label", "start", "quantity"],
             "rows": [
                 {"label": "Alpha", "start": "2026-01-05T12:34:56.123456789", "quantity": 5},
                 {"label": "Other", "start": None, "quantity": 7},
@@ -157,9 +157,8 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_named_table_keeps_its_observed_columns(self) -> None:
         async with self._client() as client:
             result = await client.call_tool(_READ_TOOL, {"table_name": "unregistered_events"})
-        self.assertFalse(result.isError)
-        self.assertEqual(result.structuredContent, {
-            "caslib": "approved", "table_name": "unregistered_events",
+        self._assert_tool_result(result, {
+            "table_name": "unregistered_events",
             "columns": ["title", "department"], "rows": [],
         })
         self.assertEqual([call.args[0] for call in self.sessions[0].retrieve.call_args_list], [
@@ -172,9 +171,8 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             for table, exists in ((_TABLE, True), ("unregistered_events", True), ("missing", False)):
                 with self.subTest(table=table):
                     result = await client.call_tool(_EXISTS_TOOL, {"table_name": table})
-                    self.assertFalse(result.isError)
-                    self.assertEqual(result.structuredContent, {
-                        "caslib": "approved", "table_name": table, "exists": exists,
+                    self._assert_tool_result(result, {
+                        "table_name": table, "exists": exists,
                     })
         self.assertEqual(len(self.sessions), 3)
         for session in self.sessions:
@@ -239,6 +237,14 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         session = self.sessions[-1]
         self.assertEqual(session.retrieve.call_args.args, ("session.endsession",))
         session.close.assert_called_once_with()
+
+    def _assert_tool_result(self, result: CallToolResult, expected: dict[str, object]) -> None:
+        self.assertFalse(result.isError)
+        self.assertEqual(result.structuredContent, expected)
+        self.assertEqual(len(result.content), 1)
+        content = result.content[0]
+        self.assertIsInstance(content, TextContent)
+        self.assertEqual(json.loads(content.text), expected)
 
     def _assert_tool_error(self, result) -> None:
         self.assertTrue(result.isError)

@@ -59,6 +59,8 @@ class MCPTableProbe(TableProbe, TableReadProbe):
             caslib, table_name, "search_cas_table",
             {"keyword": keyword, "table_name": table_name}, "matched_rows",
         )
+        if response.get("caslib") != caslib:
+            raise ValueError("MCP search response must identify the requested CAS library.")
         columns = response.get("columns", list(rows[0]) if rows else [])
         return CASTableProbeResult(caslib, table_name, self._frame(rows, columns))
 
@@ -93,9 +95,7 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         if caslib != self._caslib:
             raise ValueError("MCP lookup must use the configured CAS library.")
         response = asyncio.run(self._call(tool, arguments))
-        if not isinstance(response, dict) or (
-            response.get("caslib"), response.get("table_name")
-        ) != (caslib, table_name):
+        if not isinstance(response, dict) or response.get("table_name") != table_name:
             raise ValueError("MCP response must identify the requested CAS table.")
         return response
 

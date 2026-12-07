@@ -9,7 +9,7 @@ from threading import Event, Thread, current_thread
 from types import SimpleNamespace
 from typing import TypedDict
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
 from mcp import ClientSession
@@ -263,6 +263,19 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(fetch.kwargs["table"], {"caslib": "approved", "name": table_name})
             self.assertEqual(end.args, ("session.endsession",))
             session.close.assert_called_once_with()
+
+    async def test_named_tools_reject_a_response_for_a_different_table(self) -> None:
+        probe = MCPTableProbe(url="http://127.0.0.1:8766/mcp", token=_TOKEN, caslib="approved")
+        with patch.object(probe, "_call", return_value={
+            "table_name": _ALTERNATE_TABLE, "columns": [], "rows": [],
+        }):
+            with self.assertRaisesRegex(ValueError, "MCP response must identify the requested CAS table"):
+                await asyncio.to_thread(probe.read_table, caslib="approved", table_name="events")
+        with patch.object(probe, "_call", return_value={
+            "table_name": _ALTERNATE_TABLE, "exists": True,
+        }):
+            with self.assertRaisesRegex(ValueError, "MCP response must identify the requested CAS table"):
+                await asyncio.to_thread(probe.read_arena_month, "2026-07")
 
     async def test_answers_with_original_dates_and_row_source_at_month_boundaries(self) -> None:
         async with self._serve(self._legacy_search_fixture) as url:
@@ -534,6 +547,8 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.to_thread(
                     probe.probe, caslib="approved", table_name=_ALTERNATE_TABLE, keyword=_EVENT,
                 )
+            with self.assertRaisesRegex(ValueError, "MCP lookup must use the configured CAS library"):
+                await asyncio.to_thread(probe.read_table, caslib="unapproved", table_name="events")
         self.assertEqual(self.requests, [])
         self._assert_reads(0)
 

@@ -26,14 +26,12 @@ _EXISTS_TOOL = "cas_table_exists"
 
 
 class _ReadResult(TypedDict):
-    caslib: str
     table_name: str
     columns: list[str]
     rows: list[dict[str, object]]
 
 
 class _ExistsResult(TypedDict):
-    caslib: str
     table_name: str
     exists: bool
 
@@ -116,12 +114,12 @@ def create_server(
             frame = Gateway(session).read(table_name, caslib=config.caslib)
             columns = _column_names(frame)
             rows = _records(frame)
-        return {"caslib": config.caslib, "table_name": table_name, "columns": columns, "rows": rows}
+        return {"table_name": table_name, "columns": columns, "rows": rows}
 
     def exists_in_cas(table_name: str) -> _ExistsResult:
         with container.provider.connect() as session:
             exists = Gateway(session).exists(table_name, caslib=config.caslib)
-        return {"caslib": config.caslib, "table_name": table_name, "exists": exists}
+        return {"table_name": table_name, "exists": exists}
 
     @server.tool(name=_READ_TOOL)
     async def read_cas_table(table_name: str) -> _ReadResult:
