@@ -452,6 +452,21 @@ PR #39 於 2026-12-07 14:06:38（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #38 於 2026-12-07 14:14:29（UTC+8）合併至 `main` 並關閉，合併提交為 `176d86d`，驗收 tag 為 `viya-cron-batch-runner-v0.1.0`。 [PR #38](https://github.com/dawning-data-app/ollama-windows-poc/pull/38) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-batch-runner-v0.1.0)
 
+## SAS Viya Cron 唯讀 CAS MCP Server 套件化
+
+唯讀 MCP 從 `presentation/mcp_server.py` 搬入 `presentation/mcp_server/`，分開 CLI、服務設定、依賴組裝與 FastMCP 服務。既有 `create_server()` 匯入及 `python -m viya_cron.windows_llm.presentation.mcp_server` 啟動方式維持相容。具名 `search_cas_table(keyword, table_name)` 與零參數 `read_cas_table()` 沿用 PR #36 的回應及 CAS session 順序。 [MCP 操作說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| CLI、設定與組裝 | 通過。比較 PR #36 的 `2a9315e` 與合併提交 `a540f9b`，`--help` 及缺少必填旗標時的 stdout、stderr 和退出碼完全一致。定向測試核對原設定錯誤順序、表名逐字比對、注入的 provider、Bearer 驗證及組裝時零 CAS session。 [服務測試](../poc/viya-cron/tests/test_mcp_server.py) |
+| MCP loopback 與清理 | 通過。以合成資料核對兩張核准表、零筆仍回表來源及欄名、固定表全讀，以及無效 Bearer 回 `401` 且零 CAS session。搜尋逾時後，第一筆關閉 session 才開始全讀。HTTP 服務關閉後，共用 worker 也已結束。 [整合測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py#L465) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `b3e39c0` 與合併提交 `a540f9b` 均通過 `uv lock --offline --check` 及 28 項 MCP 定向測試。完整離線回歸分別通過 204 項與 231 項。 |
+| Codex Code Review | 已完成對 PR 最終提交 `b3e39c0` 的審查，無發現。 [審查紀錄](https://github.com/dawning-data-app/ollama-windows-poc/pull/40#issuecomment-7474971929) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12` 與本機替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。真實 CAS 與 Windows 部署留待後續驗收。
+
+PR #40 於 2026-12-07 15:30:36（UTC+8）合併至 `main` 並關閉，合併提交為 `a540f9b`，驗收 tag 為 `viya-cron-cas-mcp-server-v0.1.0`。 [PR #40](https://github.com/dawning-data-app/ollama-windows-poc/pull/40) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-server-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
