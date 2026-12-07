@@ -46,7 +46,9 @@ async def answer(
     processor: Annotated[QuestionProcessor, Depends(get_question_processor)],
 ) -> QuestionConclusion:
     try:
-        result, conclusion = await processor.run(request.question_id)
+        question_answer = await processor.run(request.question_id)
+        result = question_answer.result
+        conclusion = question_answer.conclusion
         if (
             result.question_id != request.question_id
             or not isinstance(conclusion, str)

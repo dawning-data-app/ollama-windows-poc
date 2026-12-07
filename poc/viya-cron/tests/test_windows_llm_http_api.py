@@ -24,6 +24,7 @@ from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
+    QuestionAnswer,
     QuestionProcessor,
     create_app,
     get_question_processor,
@@ -224,7 +225,10 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
     def test_same_route_dispatches_to_an_injected_q2_service(self) -> None:
         conclusion = "查無符合條件的羽球賽租用紀錄。"
-        q2 = AsyncMock(return_value=(AnswerResult("Q2", AnswerStatus.NO_MATCH), conclusion))
+        q2 = AsyncMock(return_value=QuestionAnswer(
+            result=AnswerResult("Q2", AnswerStatus.NO_MATCH),
+            conclusion=conclusion,
+        ))
         self.app.dependency_overrides[get_question_processor] = lambda: QuestionProcessor({"Q2": q2})
 
         response = self.client.post(_PATH, headers=_HEADERS, json={"question_id": "Q2"})
@@ -240,7 +244,10 @@ class WindowsLLMHTTPTests(unittest.TestCase):
         self.agent.generate.assert_not_awaited()
 
     def test_mismatched_processor_result_is_masked(self) -> None:
-        q1 = AsyncMock(return_value=(AnswerResult("Q2", AnswerStatus.NO_MATCH), _CONCLUSION))
+        q1 = AsyncMock(return_value=QuestionAnswer(
+            result=AnswerResult("Q2", AnswerStatus.NO_MATCH),
+            conclusion=_CONCLUSION,
+        ))
         self.app.dependency_overrides[get_question_processor] = lambda: QuestionProcessor({"Q1": q1})
 
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)

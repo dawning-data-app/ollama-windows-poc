@@ -26,7 +26,7 @@ Content-Type: application/json
 
 `http_api.bootstrap.bootstrap_app(opencode_client_config=..., mcp_client_config=...)` 在呼叫時從 `VIYA_WINDOWS_LLM_API_TOKEN` 讀取入站 token，並連同兩份設定傳給 `create_app`。底層 `create_app(api_token=..., opencode_client_config=..., mcp_client_config=...)` 使用顯式參數，token 缺值或空白時拒絕建立 app。MCP 出站認證使用 `mcp_client_config.token`。
 
-路由驗證請求格式後，等待 `QuestionProcessor.run(question_id)`。正式的 `get_question_processor` 只註冊 Q1。未註冊題號回 `422`，MCP 與 OpenCode 呼叫次數均為零。
+路由驗證請求格式後，等待 `QuestionProcessor.run(question_id)`，並從 `QuestionAnswer` 取得判定結果與結論。正式的 `get_question_processor` 只註冊 Q1。未註冊題號回 `422`，MCP 與 OpenCode 呼叫次數均為零。
 
 Q1 開始作答後才開啟 MCP session，呼叫 `search_cas_table` 時使用固定表名 `TAIPEI_ARENA_202601_V2` 與關鍵字 `2026Energy演唱會`。MCP 管理核准表與 `caslib`，Windows LLM 核對回應表名並採用回傳來源。入站認證或請求驗證失敗時，MCP 與 OpenCode 的呼叫次數均為零。
 
