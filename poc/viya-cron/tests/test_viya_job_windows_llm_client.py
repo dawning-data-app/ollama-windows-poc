@@ -4,14 +4,11 @@ import asyncio
 import socket
 import unittest
 from collections.abc import Callable
-from contextlib import nullcontext
 from unittest.mock import Mock
 
 import httpx
 import uvicorn
 from fastapi import Request
-from pandas import DataFrame
-from swat.cas.results import CASResults
 
 from viya_cron.integration.connection.protocols import ConnectionProvider
 from viya_cron.viya_job.config import WindowsLLMClientConfig
@@ -22,7 +19,6 @@ from viya_cron.viya_job.windows_llm_client import (
     WindowsLLMClientError,
 )
 from viya_cron.windows_llm.agent import Agent
-from viya_cron.windows_llm.answer_pipeline import AnswerSource
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
@@ -168,42 +164,14 @@ class WindowsLLMClientTransportTests(unittest.TestCase):
 
 
 class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
-    async def test_q1_wire_contract_over_http_and_named_mcp(self) -> None:
-        caslib = "Synthetic"
-        table_name = "TAIPEI_ARENA_202601_V2"
-        row = {
-            "event": "2026Energy演唱會",
-            "vendor": "合成廠商",
-            "event_type": "演唱會",
-            "rental_start": "2026-01-01",
-            "rental_end": "2026-01-02",
-            "row_id": "synthetic",
-        }
-        frame = DataFrame([row])
-        lookup_failed = False
-
-        def retrieve(action, *, table, **_options):
-            self.assertEqual(action, "table.fetch")
-            self.assertEqual(table, {"name": table_name, "caslib": caslib})
-            if lookup_failed:
-                raise RuntimeError("synthetic CAS lookup failure")
-            result = CASResults({"Fetch": frame})
-            result.severity = 0
-            return result
-
-        cas = Mock()
-        cas.retrieve.side_effect = retrieve
+    async def test_q1_http_reports_missing_legacy_mcp_tool_without_accessing_cas(self) -> None:
         provider = Mock(spec=ConnectionProvider)
-        provider.connect.side_effect = lambda: nullcontext(cas)
         mcp_token = "synthetic-mcp-token"
         mcp_listener = self._listen()
         mcp_port = mcp_listener.getsockname()[1]
         mcp = create_server(
             provider,
-            caslib=caslib,
-            table_name="DEFAULT_SYNTHETIC",
-            approved_table_names=(table_name,),
-            search_columns=("event",),
+            caslib="Synthetic",
             token=mcp_token,
             port=mcp_port,
         )
@@ -252,34 +220,22 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             provider.connect.assert_not_called()
             agent.generate.assert_not_awaited()
 
-            for state, conclusion, data, source in (
-                (AnswerState.ANSWERED, _CONCLUSION, row, AnswerSource(caslib, table_name, row["row_id"])),
-                (AnswerState.NO_MATCH, "查無符合條件的資料。", row | {"event": "其他活動"},
-                 AnswerSource(caslib, table_name)),
-                (AnswerState.INDETERMINATE, "資料不足，無法判定。", None, None),
-            ):
-                with self.subTest(state=state):
-                    lookup_failed = data is None
-                    if data is not None:
-                        frame = DataFrame([data])
-                    agent.generate.return_value = conclusion
-                    answer = await asyncio.to_thread(client.answer, "Q1")
-                    self.assertEqual(answer, WindowsLLMAnswer("Q1", conclusion, state))
-                    result, _ = agent.generate.await_args.args
-                    self.assertEqual(result.status.value, state.value)
-                    self.assertEqual(result.source, source)
+            conclusion = "資料不足，無法判定。"
+            agent.generate.return_value = conclusion
+            answer = await asyncio.to_thread(client.answer, "Q1")
+            self.assertEqual(answer, WindowsLLMAnswer("Q1", conclusion, AnswerState.INDETERMINATE))
+            result, _ = agent.generate.await_args.args
+            self.assertEqual(result.reason.value, "query_failed")
+            self.assertIsNone(result.source)
 
-            lookup_failed = False
-            frame = DataFrame([row])
             agent.generate.side_effect = RuntimeError("private generation detail")
             with self.assertRaises(WindowsLLMClientError) as generation_error:
                 await asyncio.to_thread(client.answer, "Q1")
             self.assertEqual(generation_error.exception.status_code, 500)
-            self.assertEqual(provider.connect.call_count, 4)
-            self.assertEqual(cas.retrieve.call_count, 4)
+            provider.connect.assert_not_called()
             self.assertFalse(http_client.is_closed)
 
-        self.assertEqual(len(received), 6)
+        self.assertEqual(len(received), 4)
         method, path, headers, body = received[2]
         self.assertEqual((method, path, body), ("POST", "/v1/answers", {"question_id": "Q1"}))
         self.assertCountEqual(headers.keys(), ("host", "content-length", "authorization", "content-type"))

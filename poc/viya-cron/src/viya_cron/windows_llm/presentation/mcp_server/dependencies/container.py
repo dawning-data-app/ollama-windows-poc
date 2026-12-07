@@ -8,7 +8,6 @@ from mcp.server.auth.settings import AuthSettings
 from swat import CAS
 
 from viya_cron.integration.connection.protocols import ConnectionProvider
-from viya_cron.windows_llm.searcher import Searcher
 
 from .config import MCPServerConfig
 
@@ -30,7 +29,6 @@ class _BearerVerifier(TokenVerifier):
 class MCPServerContainer:
     config: MCPServerConfig
     provider: ConnectionProvider[CAS]
-    searcher: Searcher
     token_verifier: TokenVerifier
     auth: AuthSettings
 
@@ -42,7 +40,6 @@ def build_container(
     return MCPServerContainer(
         config=config,
         provider=provider,
-        searcher=Searcher(columns=config.search_columns),
         token_verifier=_BearerVerifier(config.token),
         auth=AuthSettings(
             issuer_url=f"http://{HOST}:{config.port}",

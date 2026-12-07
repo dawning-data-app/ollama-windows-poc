@@ -9,7 +9,6 @@ from viya_cron.windows_llm.table_probe import (
     ARENA_MONTH_TABLES,
     ArenaMonthMissing,
     ArenaMonthProbe,
-    InvalidArenaMonthData,
     RentalRow,
     TableReadProbe,
     parse_arena_month_rows,
@@ -250,8 +249,6 @@ class TableQuestionHandler(QuestionHandler, ABC):
                 result = probe.read_arena_month(month)
             except ArenaMonthMissing:
                 return self._month_failure(AnswerReason.SOURCE_MISSING, source)
-            except InvalidArenaMonthData:
-                return self._month_failure(AnswerReason.INVALID_SOURCE_DATA, source)
             except Exception:
                 return self._month_failure(AnswerReason.QUERY_FAILED, source)
             if (result.caslib, result.table_name) != (source.caslib, source.table_name):

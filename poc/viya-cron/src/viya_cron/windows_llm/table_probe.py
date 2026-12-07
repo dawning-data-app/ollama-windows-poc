@@ -34,10 +34,6 @@ class ArenaMonthMissing(LookupError):
     """CAS confirmed that an expected month table is absent."""
 
 
-class InvalidArenaMonthData(ValueError):
-    """A month table lacks the observed rental schema."""
-
-
 @dataclass(frozen=True, eq=False)
 class CASTableProbeResult:
     caslib: str
@@ -91,7 +87,7 @@ class RentalRow:
 def parse_arena_month_rows(frame: DataFrame, month: str) -> tuple[RentalRow, ...]:
     """Normalize the original five fields and assign one ID per observed row."""
     if not frame.columns.is_unique or not ARENA_RENTAL_COLUMNS.keys() <= set(frame.columns):
-        raise InvalidArenaMonthData("Arena month table lacks unique required columns.")
+        raise ValueError("Arena month table lacks unique required columns.")
     canonical = frame.loc[:, list(ARENA_RENTAL_COLUMNS)].rename(columns=ARENA_RENTAL_COLUMNS)
     for column in ("rental_start", "rental_end"):
         canonical[column] = canonical[column].map(_arena_date)

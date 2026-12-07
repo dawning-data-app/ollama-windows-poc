@@ -1,6 +1,7 @@
 """Exercise the Python answer pipeline through real loopback MCP transport."""
 
 import asyncio
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 import socket
@@ -39,6 +40,7 @@ from viya_cron.windows_llm.questions.q4.handler import Q4Handler
 from viya_cron.windows_llm.questions.q5.handler import Q5Handler
 from viya_cron.windows_llm.questions.q6.handler import Q6Handler
 
+from viya_cron.windows_llm.searcher import Searcher
 from viya_cron.windows_llm.table_probe import ARENA_MONTH_TABLES, ARENA_RENTAL_COLUMNS, POC_SOURCE_MONTHS
 
 from test_question_handlers import rental
@@ -180,10 +182,22 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     def _production_server(self, port: int) -> FastMCP:
         return create_server(
-            self.provider, caslib="approved", table_name="events",
-            search_columns=("event",), token=_TOKEN, port=port,
-            approved_table_names=(_ALTERNATE_TABLE,),
+            self.provider, caslib="approved", token=_TOKEN, port=port,
         )
+
+    def _legacy_search_fixture(self, port: int) -> FastMCP:
+        server = FastMCP("Legacy Q1 fixture", port=port, stateless_http=True, json_response=True)
+        searcher = Searcher(columns=("event",))
+
+        @server.tool()
+        def search_cas_table(keyword: str, table_name: str) -> _CurrentResult:
+            frame = searcher.search(self.frame, keyword)
+            return {
+                "caslib": "approved", "table_name": table_name, "columns": frame.columns.tolist(),
+                "matched_rows": json.loads(frame.to_json(orient="records", date_format="iso")),
+            }
+
+        return server
 
     @asynccontextmanager
     async def _serve(self, factory):
@@ -228,60 +242,22 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([call["params"] for call in calls], [
             {"name": "search_cas_table", "arguments": {"keyword": _EVENT, "table_name": "events"}},
         ] * count)
-        self.assertEqual(len(self.sessions), count)
-        for session in self.sessions:
-            self.assertEqual([call.args[0] for call in session.retrieve.call_args_list], [
-                "table.fetch", "session.endsession",
-            ])
-            session.close.assert_called_once_with()
 
-    async def test_searches_two_named_tables_and_rejects_a_missing_name(self) -> None:
+    async def test_reads_two_named_tables_without_a_fixed_probe_table(self) -> None:
         async with self._serve(self._production_server) as url:
-            fixed_probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
-            alternate_probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name=_ALTERNATE_TABLE)
-            for probe, table_name, row in (
-                (fixed_probe, "events", _ROW),
-                (alternate_probe, _ALTERNATE_TABLE, self.alternate_row),
-            ):
+            probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved")
+            for table_name, row in (("events", _ROW), (_ALTERNATE_TABLE, self.alternate_row)):
                 with self.subTest(table_name=table_name):
-                    result = await asyncio.to_thread(
-                        probe.probe, caslib="approved", table_name=table_name, keyword=_EVENT,
-                    )
+                    result = await asyncio.to_thread(probe.read_table, caslib="approved", table_name=table_name)
                     self.assertEqual((result.caslib, result.table_name), ("approved", table_name))
-                    self.assertEqual(result.matched_rows.to_dict("records"), [row])
-
-            empty = await asyncio.to_thread(
-                alternate_probe.probe, caslib="approved", table_name=_ALTERNATE_TABLE, keyword="missing",
-            )
-            self.assertEqual((empty.caslib, empty.table_name), ("approved", _ALTERNATE_TABLE))
-            self.assertTrue(empty.matched_rows.empty)
-            self.assertEqual(empty.matched_rows.columns.tolist(), list(self.alternate_row))
-
-            full = await asyncio.to_thread(fixed_probe.read_table, caslib="approved", table_name="events")
-            self.assertEqual((full.caslib, full.table_name), ("approved", "events"))
-
-            self.assertEqual(len(self.sessions), 4)
-            async with httpx.AsyncClient(
-                headers={"Authorization": f"Bearer {_TOKEN}"}, timeout=5, trust_env=False,
-            ) as transport:
-                async with streamable_http_client(url, http_client=transport) as (reader, writer, _):
-                    async with ClientSession(reader, writer) as client:
-                        await client.initialize()
-                        result = await client.call_tool("search_cas_table", {"keyword": _EVENT})
-                        self.assertTrue(result.isError)
-            self.assertEqual(len(self.sessions), 4)
+                    self.assertEqual(result.rows.to_dict("records"), [row])
 
         calls = [request["params"] for request in self.requests if request["method"] == "tools/call"]
         self.assertEqual(calls, [
-            {"name": "search_cas_table", "arguments": {"keyword": _EVENT, "table_name": "events"}},
-            {"name": "search_cas_table", "arguments": {"keyword": _EVENT, "table_name": _ALTERNATE_TABLE}},
-            {"name": "search_cas_table", "arguments": {"keyword": "missing", "table_name": _ALTERNATE_TABLE}},
-            {"name": "read_cas_table", "arguments": {}},
-            {"name": "search_cas_table", "arguments": {"keyword": _EVENT}},
+            {"name": "read_cas_table", "arguments": {"table_name": table_name}}
+            for table_name in ("events", _ALTERNATE_TABLE)
         ])
-        for session, table_name in zip(
-            self.sessions, ("events", _ALTERNATE_TABLE, _ALTERNATE_TABLE, "events"), strict=True,
-        ):
+        for session, table_name in zip(self.sessions, ("events", _ALTERNATE_TABLE), strict=True):
             fetch, end = session.retrieve.call_args_list
             self.assertEqual(fetch.args, ("table.fetch",))
             self.assertEqual(fetch.kwargs["table"], {"caslib": "approved", "name": table_name})
@@ -289,7 +265,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             session.close.assert_called_once_with()
 
     async def test_answers_with_original_dates_and_row_source_at_month_boundaries(self) -> None:
-        async with self._serve(self._production_server) as url:
+        async with self._serve(self._legacy_search_fixture) as url:
             pipeline = self._pipeline(url)
             for start, end in (("2025-12-31", "2026-01-01"), ("2026-01-31", "2026-02-01")):
                 with self.subTest(start=start, end=end):
@@ -303,7 +279,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                     ))
         self._assert_reads(2)
 
-    async def test_runs_all_questions_using_their_respective_tools(self) -> None:
+    async def test_legacy_single_table_assembly_still_answers_q2_through_q6(self) -> None:
         self.frame = DataFrame(_reference_rows())
 
         async with self._serve(self._production_server) as url:
@@ -315,11 +291,10 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                 q4_handler=Q4Handler(probe, **args), q5_handler=Q5Handler(probe, **args),
                 q6_handler=Q6Handler(probe, **args),
             )
-            q1, q2, q3, q4, q5, q6 = [
-                await asyncio.to_thread(pipeline.run, f"Q{number}") for number in range(1, 7)
+            q2, q3, q4, q5, q6 = [
+                await asyncio.to_thread(pipeline.run, f"Q{number}") for number in range(2, 7)
             ]
 
-        self.assertEqual(q1.source.row_id, "event-001")
         self.assertEqual(q2.answer.vendors, ("中華民國羽球協會",))
         self.assertEqual([segment.days for segment in q2.answer.segments], [7, 3])
         self.assertEqual(q2.answer.total_days, 10)
@@ -337,9 +312,8 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             AnswerReason.INSUFFICIENT_COVERAGE,
         ))
         calls = [request["params"] for request in self.requests if request["method"] == "tools/call"]
-        self.assertEqual(calls, [{"name": "search_cas_table", "arguments": {"keyword": _EVENT, "table_name": "events"}}]
-                         + [{"name": "read_cas_table", "arguments": {}}] * 5)
-        self.assertEqual(len(self.sessions), 6)
+        self.assertEqual(calls, [{"name": "read_cas_table", "arguments": {"table_name": "events"}}] * 5)
+        self.assertEqual(len(self.sessions), 5)
         for session in self.sessions:
             self.assertEqual([call.args[0] for call in session.retrieve.call_args_list], [
                 "table.fetch", "session.endsession",
@@ -347,7 +321,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             session.close.assert_called_once_with()
 
     def _monthly_pipeline(self, url):
-        probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
+        probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved")
         return AnswerPipeline(
             Q1Handler(probe, caslib="approved", table_name="events"),
             q2_handler=Q2Handler(probe, caslib="approved"), q3_handler=Q3Handler(probe, caslib="approved"),
@@ -376,6 +350,14 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                     if months else [("table.tableExists", name) for name in ARENA_MONTH_TABLES.values()]
                 )
                 self.assertEqual(self.arena_calls, expected)
+                wire = [request["params"] for request in self.requests if request["method"] == "tools/call"]
+                self.assertEqual(wire[-len(expected):], [
+                    {
+                        "name": "cas_table_exists" if action == "table.tableExists" else "read_cas_table",
+                        "arguments": {"table_name": table},
+                    }
+                    for action, table in expected
+                ])
                 self.assertEqual(
                     tuple(item.table_name for item in result.sources),
                     tuple(ARENA_MONTH_TABLES[month] for month in (months or POC_SOURCE_MONTHS)),
@@ -473,7 +455,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             session.close.assert_called_once_with()
 
     async def test_no_match_with_complete_columns_and_invalid_when_empty_columns_lack_vendor(self) -> None:
-        async with self._serve(self._production_server) as url:
+        async with self._serve(self._legacy_search_fixture) as url:
             pipeline = self._pipeline(url)
             self.frame = DataFrame([dict(_ROW, event="Different event")])
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
@@ -488,14 +470,14 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_matching_event_outside_january_returns_no_match(self) -> None:
         self.frame = DataFrame([dict(_ROW, rental_start="2026-02-01", rental_end="2026-02-02")])
-        async with self._serve(self._production_server) as url:
+        async with self._serve(self._legacy_search_fixture) as url:
             self.assertEqual(await asyncio.to_thread(self._pipeline(url).run, "Q1"), AnswerResult(
                 "Q1", AnswerStatus.NO_MATCH, source=_SOURCE,
             ))
         self._assert_reads(1)
 
     async def test_date_time_or_missing_row_id_preserves_table_source(self) -> None:
-        async with self._serve(self._production_server) as url:
+        async with self._serve(self._legacy_search_fixture) as url:
             pipeline = self._pipeline(url)
             for row in (
                 dict(_ROW, rental_start=Timestamp("2026-01-05")),
@@ -511,7 +493,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_multiple_matches_preserve_only_table_source(self) -> None:
         self.frame = DataFrame([_ROW, dict(_ROW, row_id="event-002")])
-        async with self._serve(self._production_server) as url:
+        async with self._serve(self._legacy_search_fixture) as url:
             self.assertEqual(await asyncio.to_thread(self._pipeline(url).run, "Q1"), AnswerResult(
                 "Q1", AnswerStatus.INDETERMINATE, source=_SOURCE,
                 reason=AnswerReason.MULTIPLE_MATCHES,
@@ -532,14 +514,14 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests, [])
         self._assert_reads(0)
 
-    async def test_bearer_failure_and_tool_error_return_query_failed(self) -> None:
+    async def test_q1_fails_without_a_cas_session_when_search_tool_is_removed(self) -> None:
         expected = AnswerResult("Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED)
         async with self._serve(self._production_server) as url:
             self.assertEqual(await asyncio.to_thread(self._pipeline(url, token="bad").run, "Q1"), expected)
             self._assert_reads(0)
-            self.read_error = True
             self.assertEqual(await asyncio.to_thread(self._pipeline(url).run, "Q1"), expected)
         self._assert_reads(1)
+        self.assertEqual(self.sessions, [])
 
     async def test_unapproved_table_is_rejected_before_connecting(self) -> None:
         async with self._serve(self._production_server) as url:
@@ -611,48 +593,52 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             response["matched_rows"] = [{key: value for key, value in _ROW.items() if key != "event"}]
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
 
-    async def test_full_read_waits_for_timed_out_search_to_close_its_session(self) -> None:
+    async def test_next_read_waits_for_the_timed_out_read_to_close_its_session(self) -> None:
         self.release_fetch.clear()
         async with self._serve(self._production_server) as url:
             try:
-                search = asyncio.to_thread(self._pipeline(url, timeout=0.3).run, "Q1")
-                self.assertEqual(await asyncio.wait_for(search, timeout=2), AnswerResult(
-                    "Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED,
-                ))
+                impatient = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", timeout=0.3)
+                with self.assertRaises(ExceptionGroup) as timeout_error:
+                    await asyncio.wait_for(asyncio.to_thread(
+                        impatient.read_table, caslib="approved", table_name="events",
+                    ), timeout=2)
+                timed_out, other_errors = timeout_error.exception.split(TimeoutError)
+                self.assertIsNotNone(timed_out)
+                self.assertIsNone(other_errors)
                 self.assertTrue(self.fetch_started.is_set())
                 self.sessions[0].close.assert_not_called()
 
                 probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
                 async with asyncio.TaskGroup() as pending:
                     full_read = pending.create_task(asyncio.to_thread(
-                        probe.read_table, caslib="approved", table_name="events",
+                        probe.read_table, caslib="approved", table_name=_ALTERNATE_TABLE,
                     ))
                     try:
                         async with asyncio.timeout(2):
                             while not any(
                                 request["method"] == "tools/call"
-                                and request["params"]["name"] == "read_cas_table"
+                                and request["params"]["arguments"] == {"table_name": _ALTERNATE_TABLE}
                                 for request in self.requests
                             ):
                                 await asyncio.sleep(0.01)
                         self.assertFalse(
                             await asyncio.to_thread(self.second_session_opened.wait, 0.25),
-                            "The full read opened a CAS session before the timed-out search closed.",
+                            "The next read opened a CAS session before the timed-out read closed.",
                         )
                         self.sessions[0].close.assert_not_called()
                     finally:
                         self.release_fetch.set()
 
                 full = full_read.result()
-                self.assertEqual((full.caslib, full.table_name), ("approved", "events"))
-                self.assertEqual(full.rows.to_dict("records"), [_ROW])
+                self.assertEqual((full.caslib, full.table_name), ("approved", _ALTERNATE_TABLE))
+                self.assertEqual(full.rows.to_dict("records"), [self.alternate_row])
             finally:
                 self.release_fetch.set()
 
         calls = [request["params"] for request in self.requests if request["method"] == "tools/call"]
         self.assertEqual(calls, [
-            {"name": "search_cas_table", "arguments": {"keyword": _EVENT, "table_name": "events"}},
-            {"name": "read_cas_table", "arguments": {}},
+            {"name": "read_cas_table", "arguments": {"table_name": table_name}}
+            for table_name in ("events", _ALTERNATE_TABLE)
         ])
         self.assertEqual(
             [(number, action) for number, action, _ in self.session_activity],

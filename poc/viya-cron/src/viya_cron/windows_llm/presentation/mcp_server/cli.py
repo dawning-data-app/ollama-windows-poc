@@ -1,4 +1,4 @@
-"""Serve approved CAS tables through a local, read-only MCP service."""
+"""Read CAS tables from one configured library through a local MCP service."""
 
 import argparse
 import getpass
@@ -34,12 +34,6 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--caslib", required=True)
-    parser.add_argument("--table-name", required=True, help="Approved table used for full reads.")
-    parser.add_argument(
-        "--approved-table-name", action="append", default=[],
-        help="Additional approved search table. Repeat to approve multiple tables.",
-    )
-    parser.add_argument("--search-column", action="append", required=True)
     args = parser.parse_args(argv)
     if not args.input_root.is_absolute() or not args.config.is_absolute():
         parser.error("--input-root and --config must be absolute paths.")
@@ -55,11 +49,8 @@ def main(argv: list[str] | None = None, *, prog: str | None = None) -> None:
         server = create_server(
             provider,
             caslib=args.caslib,
-            table_name=args.table_name,
-            search_columns=tuple(args.search_column),
             token=os.environ.get(TOKEN_ENV, ""),
             port=args.port,
-            approved_table_names=tuple(args.approved_table_name),
         )
     except ValueError as error:
         parser.error(str(error))
