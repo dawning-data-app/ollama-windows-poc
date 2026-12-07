@@ -759,6 +759,33 @@ PYTHONPATH=src uv run --locked python -P -m viya_cron.cas_table_e2e \
 
 清理未確認時，保留當輪紀錄供 CAS 管理者查證。
 
+## 手動驗收 CAS 批次發布
+
+`Gateway` 實作獨立的 `Promoter` 契約。`promote(name, caslib=..., target=...)` 在同一 caslib 將暫存表發佈為新的 global 表，`is_global()` 確認可見表的 scope。既有 `Writer.write()` 用於寫入 session 表。發布呼叫沿用 HTTPS REST，並要求 `cas.connection_retries=1`。Gateway 依 CAS 回覆區分明確失敗、同名衝突及發布未確認。
+
+由 CAS 管理者先指定可寫入、promote 及跨 session 查詢的 global caslib，以及本輪專用的新表名。沿用上一節的連線前置檢查、已提交的驗收版本及終端隱藏密碼輸入。將 `CAS_TEST_PUBLISH_TABLE` 設為這個核准表名，再從 `poc/viya-cron/` 執行。
+
+```sh
+PYTHONPATH=src uv run --locked python -P -m viya_cron.cas_table_e2e \
+  --input-root "$CAS_INPUT_ROOT" \
+  --config "$CAS_CONFIG_FILE" \
+  --caslib "$CAS_TEST_CASLIB" \
+  --publish-table "$CAS_TEST_PUBLISH_TABLE"
+```
+
+Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果至 session 暫存表。讀回整批相符後送出一次 promote。A 確認結束後，入口才開啟 session B，確認目標是 global 表，並依 `question_id` 核對列數、欄位、`conclusion`、繁中 `answer_state` 與 `written_at` 的 UTC 時刻。省略 `--publish-table` 時，執行上一節的 session 表驗收。
+
+請保存 stdout 的單筆去識別 JSON，包含 `commit`、`table`、`kind`、`stage` 與兩個 session 的清理狀態。
+
+| 退出碼 | 判定 |
+| --- | --- |
+| `0` | A 已結束，B 確認 global scope 與六筆資料相符，且 B 已結束。 |
+| `1` | 明確失敗或名稱衝突。若 `stage` 為 `close_verify_session`，整批已由 B 核對，B 的清理未確認。 |
+| `2` | 參數或前置驗證未通過。 |
+| `3` | Promote 結果不明，或無法完成 A 結束後的獨立讀回核對。 |
+
+同名衝突時保留既有表。發布未確認時保留目標與紀錄供 CAS 管理者查證。保存成功驗收證據後，由操作者清理本輪已確認歸屬的專用表。
+
 ## 兩端的啟動方式與驗證步驟（待實作）
 
 1. 啟動 Windows LLM HTTPS 端點，從 SAS Viya 環境確認端點可存取。

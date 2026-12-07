@@ -3,13 +3,16 @@
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 import re
+from typing import Literal
 
 from pandas import DataFrame, concat
-from swat import CAS
+from swat import CAS, get_option
+from swat.cas.connection import RETRY_ACTION_CODE, SESSION_ABORTED_CODE
+from swat.cas.response import CASResponse
 from swat.cas.results import CASResults
-from swat.exceptions import SWATError
+from swat.exceptions import SWATCASActionError, SWATError
 
-from .protocols import Reader, Writer
+from .protocols import Promoter, Reader, Writer
 
 
 # CAS fetch uses one-based row bounds, as in SWAT's full-table fetch.
@@ -23,6 +26,12 @@ class CASTableOperationError(RuntimeError):
         super().__init__(
             f"CAS table {operation} failed"
         )
+
+
+class CASTablePromoteError(CASTableOperationError):
+    def __init__(self, kind: Literal["failed", "name_conflict", "unconfirmed"]) -> None:
+        self.kind = kind
+        super().__init__("promote")
 
 
 @contextmanager
@@ -39,17 +48,23 @@ def _check_cas_status(action: str, result: CASResults) -> None:
         raise SWATError(f"{action} failed: {status}")
 
 
-class Gateway(Reader, Writer):
+class Gateway(Reader, Writer, Promoter):
     def __init__(self, session: CAS) -> None:
         self._session = session
 
     def exists(self, name: str, *, caslib: str) -> bool:
-        with _table_operation("exists"):
+        return self._scope(name, caslib=caslib, operation="exists") != 0
+
+    def is_global(self, name: str, *, caslib: str) -> bool:
+        return self._scope(name, caslib=caslib, operation="is_global") == 2
+
+    def _scope(self, name: str, *, caslib: str, operation: str) -> int:
+        with _table_operation(operation):
             result = self._retrieve("table.tableExists", name=name, caslib=caslib)
             status = result["exists"]
             if status not in (0, 1, 2):
                 raise ValueError("Unexpected existence status")
-            return status != 0
+            return status
 
     def list_tables(self, *, caslib: str) -> list[str]:
         with _table_operation("list_tables"):
@@ -115,6 +130,52 @@ class Gateway(Reader, Writer):
             _check_cas_status("CAS.upload", result)
             if result.get("casTable") is None:
                 raise ValueError("Upload did not return a CAS table")
+
+    def promote(self, name: str, *, caslib: str, target: str) -> None:
+        if get_option("cas.connection_retries") != 1:
+            raise CASTablePromoteError("failed")
+
+        try:
+            response = None
+            # retrieve() can resubmit a CAS action after a server retry response.
+            self._session.invoke(
+                "table.promote", name=name, caslib=caslib, target=target,
+                targetLib=caslib, drop=True,
+            )
+            for response in self._session:
+                pass
+        except SWATCASActionError as exc:
+            response = exc.response
+        except Exception as exc:
+            raise CASTablePromoteError("unconfirmed") from exc
+
+        try:
+            self._confirm_promotion(response, target)
+        except (AttributeError, TypeError, ValueError, SWATError) as exc:
+            raise CASTablePromoteError("unconfirmed") from exc
+
+    @staticmethod
+    def _confirm_promotion(response: CASResponse | None, target: str) -> None:
+        if response is None or response.disposition is None:
+            raise CASTablePromoteError("unconfirmed")
+        disposition = response.disposition
+        if disposition.status_code in (RETRY_ACTION_CODE, SESSION_ABORTED_CODE):
+            raise CASTablePromoteError("unconfirmed")
+        if disposition.severity == 0 and disposition.status_code in (None, 0):
+            return
+        if disposition.severity != 2:
+            raise CASTablePromoteError("unconfirmed")
+
+        # Match the CAS diagnostic for this target, never infer ownership from visibility.
+        collision = f"The target table {target} of the promotion already exists.".casefold()
+        messages = [disposition.status or ""]
+        if disposition.status_code is not None:
+            messages.extend(response.messages)
+        for message in messages:
+            diagnostic = message.strip().casefold().removeprefix("error: ")
+            if diagnostic in (collision, collision + " please specify a different name."):
+                raise CASTablePromoteError("name_conflict")
+        raise CASTablePromoteError("failed")
 
     def _retrieve(self, action: str, **kwargs: object) -> CASResults:
         result = self._session.retrieve(action, **kwargs)
