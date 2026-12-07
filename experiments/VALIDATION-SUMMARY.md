@@ -422,6 +422,21 @@ Viya Client 透過同步 `POST /v1/answers` 送出 Q1。FastAPI 等待共用的 
 
 PR #37 於 2026-12-07 14:02:55（UTC+8）合併至 `main` 並關閉，合併提交為 `4552ea6`，驗收 tag 為 `viya-cron-windows-llm-http-api-v0.4.0`。 [PR #37](https://github.com/dawning-data-app/ollama-windows-poc/pull/37) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-windows-llm-http-api-v0.4.0)
 
+## SAS Viya Cron CAS 批次結果發布
+
+`Gateway` 顯式實作獨立的 `Promoter` 契約。`--publish-table` 模式一次寫入六筆合成資料，讀回核對後送出一次 promote。寫入 session 確認結束後，才開啟獨立 session，驗證 global scope 並依 `question_id` 核對整批資料。原 `Writer.write()` 仍用於 session 表。 [發布契約與實機步驟](../poc/viya-cron/README.md#手動驗收-cas-批次發布)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 批次寫入與跨 session 順序 | 離線通過。CAS 替身驗證單次上傳、完整比對後才 promote、寫入 session 結束後才開啟第二個 session，以及 global scope、繁中原值和等價 UTC 時刻。 [CLI 測試](../poc/viya-cron/tests/test_cas_table_e2e.py) |
+| 衝突與發布未確認 | 離線通過。涵蓋事前同名、promote 競態同名、CAS 明確拒絕、回覆遺失、跨 session 核對失敗及清理失敗。鎖定版 SWAT 的四欄 `varchar` 匯入與 CSV 內容也已核對。 [Gateway 測試](../poc/viya-cron/tests/test_table.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `60623f2` 通過 216 項完整離線測試。合併提交 `3402930` 通過 `uv lock --offline --check`、48 項定向測試及 222 項完整離線測試。 |
+| Codex Code Review | 對 PR 最終提交 `60623f2` 的審查已完成，無發現。 [審查紀錄](https://github.com/dawning-data-app/ollama-windows-poc/pull/39#issuecomment-7473370899) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12` 及合成資料。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。實機驗收仍待指定核准的 global caslib 與本輪專用表名。完成證據須包含寫入 session 結束後，獨立 session 能核對 global 表的六筆資料。
+
+PR #39 於 2026-12-07 14:06:38（UTC+8）合併至 `main` 並關閉，合併提交為 `3402930`，驗收 tag 為 `viya-cron-cas-batch-publish-v0.1.0`。 [PR #39](https://github.com/dawning-data-app/ollama-windows-poc/pull/39) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-batch-publish-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |

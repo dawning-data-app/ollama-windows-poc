@@ -80,3 +80,5 @@ PR #35 已將 Viya 端的 Windows LLM HTTP Client 合併至 `main`。呼叫端�
 PR #36 已將具名唯讀 CAS MCP 合併至 `main`。搜尋必須傳入表名，未核准或漏傳時不開啟 CAS session。搜尋與固定表全讀共用同一個工作執行緒，前一筆即使在呼叫端逾時，仍會先關閉自己的 session。合併提交 `2a9315e` 的鎖檔檢查與 200 項離線測試全數通過，標記為 `viya-cron-cas-mcp-named-search-v0.1.0`。 [具名唯讀 CAS MCP 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-具名唯讀-cas-mcp) · [PR #36](https://github.com/dawning-data-app/ollama-windows-poc/pull/36)
 
 PR #37 已合併 Windows LLM Q1 非同步 HTTP 作答至 `main`。Viya Client 在同一次 `POST /v1/answers` 回應取得原題號、繁中結論與 `answer_state`。合併提交 `4552ea6` 通過鎖檔檢查、62 項定向測試與 206 項完整離線回歸，標記為 `viya-cron-windows-llm-http-api-v0.4.0`。本機往返使用實際具名 MCP Server、合成 CAS 資料及 OpenCode 替身。 [Q1 非同步 HTTP 作答驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-windows-llm-q1-非同步-http-作答) · [PR #37](https://github.com/dawning-data-app/ollama-windows-poc/pull/37)
+
+PR #39 已將 CAS 批次結果發布 POC 合併至 `main`。`--publish-table` 模式在寫入 session 結束後，由獨立 session 核對 global 表及整批資料。合併提交 `3402930` 通過鎖檔檢查、48 項定向測試與 222 項完整離線回歸，標記為 `viya-cron-cas-batch-publish-v0.1.0`。實機驗收待指定核准的 global caslib 與專用表名。 [CAS 批次發布驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-cas-批次結果發布) · [PR #39](https://github.com/dawning-data-app/ollama-windows-poc/pull/39)
