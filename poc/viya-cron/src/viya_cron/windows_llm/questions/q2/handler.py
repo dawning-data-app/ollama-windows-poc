@@ -15,8 +15,9 @@ from viya_cron.windows_llm.table_probe import RentalRow
 
 class Q2Handler(TableQuestionHandler):
     question_id = QuestionId.Q2
+    months = ("2026-07", "2026-08")
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource) -> AnswerResult:
+    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
         matches = sorted(
             (
                 row for row in rows

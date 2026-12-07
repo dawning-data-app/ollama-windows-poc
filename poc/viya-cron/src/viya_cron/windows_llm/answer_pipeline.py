@@ -1,11 +1,19 @@
 """Dispatch fixed question IDs and return a structured answer result."""
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Protocol
+from typing import Protocol, cast
 
-from viya_cron.windows_llm.table_probe import RentalRow, TableReadProbe, parse_rental_rows
+from viya_cron.windows_llm.table_probe import (
+    ARENA_MONTH_TABLES,
+    ArenaMonthMissing,
+    ArenaMonthProbe,
+    RentalRow,
+    TableReadProbe,
+    parse_arena_month_rows,
+    parse_rental_rows,
+)
 
 
 class QuestionId(str, Enum):
@@ -33,6 +41,7 @@ class AnswerReason(str, Enum):
     INVALID_QUESTION_ID = "invalid_question_id"
     UNSUPPORTED_QUESTION_ID = "unsupported_question_id"
     INSUFFICIENT_COVERAGE = "insufficient_coverage"
+    SOURCE_MISSING = "source_missing"
 
     __str__ = str.__str__
 
@@ -104,10 +113,15 @@ class UncoveredAnswer:
 
 @dataclass(frozen=True)
 class CoverageAnswer:
-    coverage_start: str
-    coverage_end: str
+    coverage_start: str | None
+    coverage_end: str | None
     has_rental_records: bool | None
     rental_availability: str = "unknown"
+
+
+@dataclass(frozen=True)
+class ArenaCoverageAnswer(CoverageAnswer):
+    available_months: tuple[str, ...] = ()
 
 
 type Answer = (
@@ -124,8 +138,16 @@ class AnswerSource:
 
 
 @dataclass(frozen=True)
+class AnswerRowSource:
+    row_id: str
+    source: AnswerSource
+    row_position: int
+
+
+@dataclass(frozen=True)
 class AnswerEvidence:
     row_ids: tuple[str, ...]
+    row_sources: tuple[AnswerRowSource, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -136,6 +158,7 @@ class AnswerResult:
     source: AnswerSource | None = None
     reason: AnswerReason | None = None
     evidence: AnswerEvidence | None = None
+    sources: tuple[AnswerSource, ...] = ()
 
 
 class QuestionHandler(Protocol):
@@ -144,18 +167,47 @@ class QuestionHandler(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class _MonthRows:
+    rows: tuple[RentalRow, ...]
+    sources: tuple[AnswerSource, ...]
+    row_sources: dict[str, AnswerRowSource]
+
+    def with_provenance(self, result: AnswerResult) -> AnswerResult:
+        evidence = result.evidence
+        if evidence is not None:
+            evidence = replace(
+                evidence, row_sources=tuple(self.row_sources[row_id] for row_id in evidence.row_ids),
+            )
+        return replace(result, sources=self.sources, evidence=evidence)
+
+
 class TableQuestionHandler(QuestionHandler, ABC):
-    """Read and validate the fixed rental source before answering a question."""
+    """Read and validate the requested rental sources before answering a question."""
 
     question_id: QuestionId
+    months: tuple[str, ...]
 
-    def __init__(self, probe: TableReadProbe, *, caslib: str, table_name: str) -> None:
-        self._probe = probe
+    def __init__(
+        self, probe: TableReadProbe | ArenaMonthProbe, *, caslib: str, table_name: str | None = None,
+    ) -> None:
         self._caslib = caslib
         self._table_name = table_name
+        self._month_probe: ArenaMonthProbe | None = None
+        if table_name is None:
+            if not isinstance(probe, ArenaMonthProbe):
+                raise TypeError("Month-based questions require an arena month probe.")
+            self._month_probe = probe
+        self._probe = cast(TableReadProbe, probe)
 
     def handle(self) -> AnswerResult:
+        if self._month_probe is not None:
+            return self._handle_months(self._month_probe)
+        return self._handle_table()
+
+    def _handle_table(self) -> AnswerResult:
         question_id = self.question_id.value
+        assert self._table_name is not None
         try:
             result = self._probe.read_table(caslib=self._caslib, table_name=self._table_name)
         except Exception:
@@ -177,8 +229,47 @@ class TableQuestionHandler(QuestionHandler, ABC):
             )
         return self._answer(rows, source)
 
+    def _handle_months(self, probe: ArenaMonthProbe) -> AnswerResult:
+        data = self._read_months(probe, self.months)
+        if isinstance(data, AnswerResult):
+            return data
+        source = data.sources[0] if len(data.sources) == 1 else None
+        return data.with_provenance(self._answer(data.rows, source))
+
+    def _month_source(self, month: str) -> AnswerSource:
+        return AnswerSource(self._caslib, ARENA_MONTH_TABLES[month])
+
+    def _read_months(self, probe: ArenaMonthProbe, months: tuple[str, ...]) -> _MonthRows | AnswerResult:
+        rows: list[RentalRow] = []
+        sources: list[AnswerSource] = []
+        row_sources: dict[str, AnswerRowSource] = {}
+        for month in months:
+            source = self._month_source(month)
+            try:
+                result = probe.read_arena_month(month)
+            except ArenaMonthMissing:
+                return self._month_failure(AnswerReason.SOURCE_MISSING, source)
+            except Exception:
+                return self._month_failure(AnswerReason.QUERY_FAILED, source)
+            if (result.caslib, result.table_name) != (source.caslib, source.table_name):
+                return self._month_failure(AnswerReason.QUERY_FAILED, source)
+            try:
+                parsed = parse_arena_month_rows(result.rows, month)
+            except ValueError:
+                return self._month_failure(AnswerReason.INVALID_SOURCE_DATA, source)
+            sources.append(source)
+            rows.extend(parsed)
+            row_sources.update(
+                (row.row_id, AnswerRowSource(row.row_id, source, position))
+                for position, row in enumerate(parsed, start=1)
+            )
+        return _MonthRows(tuple(rows), tuple(sources), row_sources)
+
+    def _month_failure(self, reason: AnswerReason, source: AnswerSource | None = None) -> AnswerResult:
+        return AnswerResult(self.question_id.value, AnswerStatus.INDETERMINATE, source=source, reason=reason)
+
     @abstractmethod
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource) -> AnswerResult:
+    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
         ...
 
 

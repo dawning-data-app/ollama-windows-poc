@@ -312,10 +312,8 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 ### Q1 透過本機唯讀 MCP 作答
 
-啟動[唯讀 MCP 服務](#windows-唯讀-cas-mcp-server)時，指定與 Python 呼叫端相同的
-核准表，以 `--search-column event` 搜尋。`MCPTableProbe` 會傳出設定的 `table_name`，
-並核對回應的 `caslib` 和 `table_name`。服務回傳同次查詢的來源、欄名及候選列。
-請配對更新 MCP Server 與同步 Probe，再使用現有同步入口取得 Q1 結果。
+下例記錄舊版 Q1 接線，依賴提供 `search_cas_table(keyword, table_name)` 的舊 MCP Server。
+新版唯讀 MCP 已移除此工具。Q1 同步 Python 與 Windows LLM HTTP 非同步接線的遷移由後續 topic 處理。
 
 ```python
 import os
@@ -356,52 +354,65 @@ result = pipeline.run("Q1")
 
 ## Windows LLM 的 Q2–Q6 作答
 
-Q2–Q6 透過同機唯讀 MCP 讀取同一張核准 CAS 表，每題一次。Handler 依固定題文篩選月份並計算，
-結果包含表來源及計算所依據的列 ID。Q1 繼續使用關鍵字搜尋。資料提供者須將表設定為已確認涵蓋
-2026 年 1–10 月的 POC 資料集。Q6 成功核對來源後回報這段涵蓋期間，11/14–11/15 的租用紀錄
-及可租性皆為未知。
+Q2–Q6 透過同機唯讀 MCP 依題目的月份逐張取用 CAS 月表。Q2 讀取 7、8 月，Q3 讀取 1–10 月，
+Q4 讀取 8 月，Q5 讀取 7 月。Q6 先查 1–11 月的月表是否存在。11 月無來源時不全讀任何表，
+回報已確認的月份，以及 11/14–11/15 的租用紀錄和可租性均未知。11 月有來源時只讀該月，
+以紀錄判斷日期是否有租用，可租性仍待確認。
 
-組裝六題時，`probe` 使用上方的 `MCPTableProbe`，`caslib` 與 `table_name` 須對應同一核准表。
+使用 `MCPTableProbe` 呼叫唯讀 MCP，`caslib` 與服務設定一致。Q2–Q6 在作答端決定月份、
+表名、五個租用欄位及資料覆蓋。一般月表為 `TAIPEI_ARENA_2026MM`，1 月為
+`TAIPEI_ARENA_202601_V2_UTF8_BOM`。以下組裝沿用應用程式獨立提供的 `q1_handler`，
+並以新版 MCP 探針執行 Q2–Q6。
 
 ```python
+import os
+
 from viya_cron.windows_llm.answer_pipeline import AnswerPipeline
-from viya_cron.windows_llm.questions.q1.handler import Q1Handler
+from viya_cron.windows_llm.mcp_table_probe import MCPTableProbe
 from viya_cron.windows_llm.questions.q2.handler import Q2Handler
 from viya_cron.windows_llm.questions.q3.handler import Q3Handler
 from viya_cron.windows_llm.questions.q4.handler import Q4Handler
 from viya_cron.windows_llm.questions.q5.handler import Q5Handler
 from viya_cron.windows_llm.questions.q6.handler import Q6Handler
 
-source = {"caslib": caslib, "table_name": table_name}
+probe = MCPTableProbe(
+    url="http://127.0.0.1:8766/mcp",
+    token=os.environ["VIYA_CAS_MCP_TOKEN"],
+    caslib=caslib,
+)
 pipeline = AnswerPipeline(
-    Q1Handler(probe, **source),
-    q2_handler=Q2Handler(probe, **source),
-    q3_handler=Q3Handler(probe, **source),
-    q4_handler=Q4Handler(probe, **source),
-    q5_handler=Q5Handler(probe, **source),
-    q6_handler=Q6Handler(probe, **source),
+    q1_handler,
+    q2_handler=Q2Handler(probe, caslib=caslib),
+    q3_handler=Q3Handler(probe, caslib=caslib),
+    q4_handler=Q4Handler(probe, caslib=caslib),
+    q5_handler=Q5Handler(probe, caslib=caslib),
+    q6_handler=Q6Handler(probe, caslib=caslib),
 )
 result = pipeline.run("Q2")
 ```
 
-可信來源的租用欄位缺漏或列資料無效時，回 `Indeterminate / invalid_source_data`，附表來源。
-傳輸、讀取或表身分核對失敗時，回 `Indeterminate / query_failed`。成功讀取但超出資料範圍
-的 Q6 回 `Indeterminate / insufficient_coverage`。Q5 的區間代表已讀資料中無租用紀錄的日期，
-可租性仍待確認。
+`sources` 提供實讀表或 Q6 清冊來源，`evidence.row_sources` 可核對各列的表和當次讀取列序。
+原先傳入 `table_name` 的 Q2–Q6 組裝仍可讀取使用標準作答欄位的單張表。
+
+必需月表確認缺失時回 `Indeterminate / source_missing`。傳輸、讀取或來源身分核對失敗時
+回 `Indeterminate / query_failed`。可信表的欄位缺漏或列資料無效時回
+`Indeterminate / invalid_source_data`。Q6 確認 11 月缺表時回
+`Indeterminate / insufficient_coverage`，空清冊的涵蓋起訖為空值。
+Q5 的區間代表已讀資料中的無租用紀錄日期，可租性仍待確認。
 
 ### Q2–Q6 的 `python-implementation` 工作契約
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
-| `In-Scope` | Q2–Q6 Handler、Pipeline 分派與來源證據、核准單表完整唯讀查詢、合成本機驗收、組裝說明及本機審查圖件。 |
-| `Out-Of-Scope` | 正式 CAS 欄位映射、資料匯入、實機 Windows／CAS 驗收、HTTPS、Writer、排程及部署。 |
-| `ReadOnly` | 固定題文、Q1 Handler、關鍵字搜尋契約、CAS 整合層、HTTPS 契約、設定、依賴及鎖檔。 |
-| `Written` | `questions/q2/handler.py` 至 `questions/q6/handler.py` 及 `tests/test_question_handlers.py`。 |
-| `Deleted` | 無。 |
-| `Modify` | Pipeline、讀表介面、MCP 服務與探針、loopback 測試、原因列舉回歸斷言及本頁。 |
-| `Goal` | 呼叫端能取得五題的實際答案、查無結果或無法判定的原因，並核對來源。 |
-| `Non-Goal` | 通用問答、任意 CAS 查詢、動態選表、多表讀取與通用月份涵蓋偵測。 |
-| `TestCase` | 五題參考答案與不同輸入、空表與資料錯誤、兩個工具的本機傳輸、Bearer、參數拒絕、單次讀取、session 清理及 Q1 回歸。 |
+| `In-Scope` | Q2–Q6 逐月選表、同一 caslib 的唯讀 MCP、來源證據、月表欄位轉換及回歸。 |
+| `Out-Of-Scope` | CAS 資料匯入、寫入、彙整表、跨 caslib、Q1 同步及非同步遷移、HTTP 接線、排程與部署。 |
+| `ReadOnly` | 固定題文、原始 CSV、CAS 來源、Gateway、Q1 處理器、依賴及鎖檔。 |
+| `Written` | 無新增 Git 追蹤檔案。審查圖件在本機保存。 |
+| `Deleted` | MCP 搜尋工具及其固定表、搜尋核准清單、搜尋欄位設定與 CLI 旗標。 |
+| `Modify` | Q2–Q6 Handler、Pipeline、讀表介面、MCP 服務與探針、合成與 loopback 測試及本頁。 |
+| `Goal` | 依題意讀取對應月表，交付可核對的答案、來源或判定原因。 |
+| `Non-Goal` | 通用表探索、跨次穩定列識別、從租用紀錄推斷場地可租性。 |
+| `TestCase` | 五題答案、月份與全讀次數、來源、空表、缺表、權限或讀取失敗、Q6 涵蓋，兩個新版工具、原始欄位、單一資料館與舊 Q1 呼叫的錯誤回報。 |
 
 ```sh
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
@@ -880,72 +891,40 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 
 ## Windows 唯讀 CAS MCP Server
 
-Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
-`http://127.0.0.1:8766/mcp`。服務使用官方 `mcp` 1.30.0 的內建 `FastMCP`，
-提供 `search_cas_table(keyword, table_name)` 與 `read_cas_table()`。搜尋工具要求
-兩個非空白字串，並以設定的表名逐字比對。缺少參數、參數無效或表名未核准時，
-服務在開啟 CAS session 前回 MCP tool error。只傳 `keyword` 的呼叫須改為同時
-傳入 `table_name`。表名查詢限於啟動時指定的單一 `caslib`。
+服務使用官方 `mcp` 1.30.0 的 `FastMCP`，以無狀態 Streamable HTTP 提供
+`http://127.0.0.1:8766/mcp`。Server 在啟動設定的唯一 `MCPServerConfig.caslib` 中，
+透過既有 CAS 帳號權限讀取指定表。
 
-搜尋沿用 `CASTableProbe` 的不分大小寫字面比對。成功回應包含 `caslib`、`table_name`、
-`columns` 和 `matched_rows`。`columns` 是同次讀表取得的完整欄名陣列，欄名為
-唯一字串並依來源順序列出。每筆命中列的鍵集合與 `columns` 一致，列依原順序回傳，
-日期時間轉為 ISO 8601，缺值為 `null`。零筆命中時仍提供表來源和 `columns`，
-`matched_rows` 為空陣列。比對完整回應鍵集合的呼叫端須將 `columns` 納入契約。
+| 工具 | 請求 | 成功回應 |
+| --- | --- | --- |
+| `read_cas_table` | 非空白字串 `table_name` | `caslib`、`table_name`、完整原始欄名 `columns` 及原始資料列 `rows`。 |
+| `cas_table_exists` | 非空白字串 `table_name` | `caslib`、`table_name`、布林值 `exists`。 |
 
-`read_cas_table()` 固定讀取 `--table-name` 設定的表，在單一 CAS session 做一次邏輯讀取，回傳
-`caslib`、`table_name`、`columns` 和 `rows`。所有列依來源順序回傳，
-欄位限實際觀察到的 `event`、`vendor`、`event_type`、`rental_start`、
-`rental_end`、`row_id`、`source_month`，零筆仍保留欄位證據。完整讀表工具接受零參數。
-Handler 使用非空文字欄位、唯一列 ID，以及同屬 `source_month` 的 `YYYY-MM-DD` 起訖日作答。
+兩個工具都只接受 `table_name`，額外傳入 `caslib`、欄位或其他參數會在開啟 CAS session 前
+收到 MCP tool error。全表讀取保留 CAS 回傳的欄位與順序，日期時間序列化為 ISO 8601，
+缺值為 `null`，零筆仍提供實際欄名。存在性查詢失敗會回 tool error，只有 CAS 確認表不存在時
+才回 `exists: false`。
 
-搜尋與全讀共用 HTTP 服務的一個 CAS 工作執行緒。每次操作會在同一執行緒開啟、
-查詢並關閉自己的 CAS session。即使呼叫端逾時，已開始的操作仍會完成清理，
-下一筆操作才會開啟自己的 session。
+兩個工具共用一個 CAS 工作執行緒。每次操作在同一執行緒開啟、查詢並關閉自己的 CAS session。
+呼叫端逾時後，已開始的操作仍須清理完畢，下一筆操作才會開啟 session。
 
 從 `poc/viya-cron/` 開啟 Windows PowerShell。將 `CAS_INPUT_ROOT` 和
 `CAS_CONFIG_FILE` 設成絕對路徑。沿用 [CAS 設定範例](config/.env.example)，CA 路徑
-相對於輸入根目錄。把專用 Bearer token 注入服務及 OpenCode 的執行環境變數
-`VIYA_CAS_MCP_TOKEN`。服務啟動時才從終端隱藏讀入 CAS 密碼。
+相對於輸入根目錄。將專用 Bearer token 注入服務與呼叫端的 `VIYA_CAS_MCP_TOKEN`。
+服務啟動時從終端隱藏讀入 CAS 密碼。
 
 ```powershell
 $env:PYTHONPATH = 'src'
 uv sync --locked
 uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
   --input-root $env:CAS_INPUT_ROOT --config $env:CAS_CONFIG_FILE --port 8766 `
-  --caslib '<核准 caslib>' --table-name '<核准表名>' --search-column '<搜尋欄位>'
+  --caslib '<可讀 caslib>'
 ```
 
-`--table-name` 指定全表讀取的固定表，也核准該表供具名搜尋。每多核准一張搜尋表，
-就在上述命令加一個 `--approved-table-name '<另一張核准表名>'`。所有核准表須具備
-同一組搜尋欄位。查多個欄位時重複指定 `--search-column`。
-
-以下合成範例假設服務的 `caslib` 設為 `approved`、已核准表 `TAIPEI_ARENA_202601_V2`，
-且搜尋欄位為 `event`。同步 MCP 呼叫和 Q1 替身可共用這份請求與回應。
-
-```json
-{"keyword":"2026Energy演唱會","table_name":"TAIPEI_ARENA_202601_V2"}
-```
-
-成功的 `structuredContent`
-
-```json
-{
-  "caslib": "approved",
-  "table_name": "TAIPEI_ARENA_202601_V2",
-  "columns": ["event", "vendor", "event_type", "rental_start", "rental_end", "row_id"],
-  "matched_rows": [
-    {
-      "event": "2026Energy演唱會",
-      "vendor": "Example Music",
-      "event_type": "Concert",
-      "rental_start": "2026-01-05",
-      "rental_end": "2026-01-11",
-      "row_id": "event-001"
-    }
-  ]
-}
-```
+`--table-name`、`--approved-table-name` 和 `--search-column` 已移除。呼叫時明確指定表名，
+例如向 `cas_table_exists` 傳入 `{"table_name":"TAIPEI_ARENA_202607"}`。Q2–Q6 的選月、
+選表與選欄由作答端執行。舊 Q1 同步 Python 及 Windows LLM HTTP 非同步呼叫仍依賴已移除的
+`search_cas_table`，遷移由後續 topic 處理。
 
 將以下 MCP 設定合併進 Windows 同機的 `opencode.json`。若更換啟動埠，同步更新 URL。
 
@@ -976,7 +955,7 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
 | `Non-Goal` | 多表探索、通用 CAS 查詢及業務答案生成。 |
 | `TestCase` | 以合成表及 CAS 替身驗證 loopback MCP 初始化、唯一工具、查詢與來源、零筆、JSON 轉換、參數拒絕、Bearer HTTP 401、獨立 session、錯誤遮蔽與清理。執行完整離線回歸。 |
 
-### MCP 欄位證據的 `python-implementation` 工作契約
+### 歷史紀錄｜MCP 欄位證據的 `python-implementation` 工作契約
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
@@ -990,7 +969,7 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
 | `Non-Goal` | 業務答案判定及通用 CAS 查詢。 |
 | `TestCase` | 經 loopback MCP 驗證綱要、命中及零筆的欄名、每次單讀、Bearer 授權與 CAS session 清理。執行完整離線回歸。 |
 
-### 具名 CAS 搜尋的 `python-implementation` 工作契約
+### 歷史紀錄｜具名 CAS 搜尋的 `python-implementation` 工作契約
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
