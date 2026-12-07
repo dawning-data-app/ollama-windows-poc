@@ -314,8 +314,8 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 啟動[唯讀 MCP 服務](#windows-唯讀-cas-mcp-server)時，指定與 Python 呼叫端相同的
 核准表，以 `--search-column event` 搜尋。`MCPTableProbe` 會傳出設定的 `table_name`，
-並核對回應的 `caslib` 和 `table_name`。服務回傳同次查詢的來源、欄名及候選列。
-請配對更新 MCP Server 與同步 Probe，再使用現有同步入口取得 Q1 結果。
+並核對回應的表名。服務回傳同次查詢的表名、欄名及候選列。`caslib` 由服務啟動設定決定，
+透過 MCP 作答時，來源的 `caslib` 為 `None`。請配對更新 MCP Server 與同步／非同步 Probe。
 
 ```python
 import os
@@ -885,16 +885,16 @@ Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
 提供 `search_cas_table(keyword, table_name)` 與 `read_cas_table()`。搜尋工具要求
 兩個非空白字串，並以設定的表名逐字比對。缺少參數、參數無效或表名未核准時，
 服務在開啟 CAS session 前回 MCP tool error。只傳 `keyword` 的呼叫須改為同時
-傳入 `table_name`。表名查詢限於啟動時指定的單一 `caslib`。
+傳入 `table_name`。表名查詢限於啟動時指定的單一 `caslib`。兩項工具的請求與回應都省略 `caslib`。
 
-搜尋沿用 `CASTableProbe` 的不分大小寫字面比對。成功回應包含 `caslib`、`table_name`、
-`columns` 和 `matched_rows`。`columns` 是同次讀表取得的完整欄名陣列，欄名為
-唯一字串並依來源順序列出。每筆命中列的鍵集合與 `columns` 一致，列依原順序回傳，
+搜尋沿用 `CASTableProbe` 的不分大小寫字面比對。成功回應包含 `table_name`、`columns`
+和 `matched_rows`。`columns` 是同次讀表取得的完整欄名陣列，欄名為唯一字串並依來源順序列出。
+每筆命中列的鍵集合與 `columns` 一致，列依原順序回傳，
 日期時間轉為 ISO 8601，缺值為 `null`。零筆命中時仍提供表來源和 `columns`，
 `matched_rows` 為空陣列。比對完整回應鍵集合的呼叫端須將 `columns` 納入契約。
 
 `read_cas_table()` 固定讀取 `--table-name` 設定的表，在單一 CAS session 做一次邏輯讀取，回傳
-`caslib`、`table_name`、`columns` 和 `rows`。所有列依來源順序回傳，
+`table_name`、`columns` 和 `rows`。所有列依來源順序回傳，
 欄位限實際觀察到的 `event`、`vendor`、`event_type`、`rental_start`、
 `rental_end`、`row_id`、`source_month`，零筆仍保留欄位證據。完整讀表工具接受零參數。
 Handler 使用非空文字欄位、唯一列 ID，以及同屬 `source_month` 的 `YYYY-MM-DD` 起訖日作答。
@@ -931,7 +931,6 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
 
 ```json
 {
-  "caslib": "approved",
   "table_name": "TAIPEI_ARENA_202601_V2",
   "columns": ["event", "vendor", "event_type", "rental_start", "rental_end", "row_id"],
   "matched_rows": [

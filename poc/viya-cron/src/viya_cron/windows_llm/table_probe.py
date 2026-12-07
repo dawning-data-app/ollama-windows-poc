@@ -18,14 +18,14 @@ POC_SOURCE_MONTHS = tuple(f"2026-{month:02d}" for month in range(1, 11))
 
 @dataclass(frozen=True, eq=False)
 class CASTableProbeResult:
-    caslib: str
+    caslib: str | None
     table_name: str
     matched_rows: DataFrame
 
 
 @dataclass(frozen=True, eq=False)
 class CASTableReadResult:
-    caslib: str
+    caslib: str | None
     table_name: str
     rows: DataFrame
 

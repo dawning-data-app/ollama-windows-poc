@@ -43,7 +43,7 @@ from test_question_handlers import rental
 
 _EVENT = "2026Energy演唱會"
 _TOKEN = "synthetic-test-token"
-_SOURCE = AnswerSource("approved", "events")
+_SOURCE = AnswerSource(None, "events")
 _ALTERNATE_TABLE = "events_alt"
 _ROW = {
     "event": _EVENT,
@@ -65,8 +65,10 @@ class _LegacyResult(TypedDict):
     matched_rows: list[dict[str, object]]
 
 
-class _CurrentResult(_LegacyResult):
+class _CurrentResult(TypedDict):
+    table_name: str
     columns: list[str]
+    matched_rows: list[dict[str, object]]
 
 
 class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
@@ -190,18 +192,18 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                     result = await asyncio.to_thread(
                         probe.probe, caslib="approved", table_name=table_name, keyword=_EVENT,
                     )
-                    self.assertEqual((result.caslib, result.table_name), ("approved", table_name))
+                    self.assertEqual((result.caslib, result.table_name), (None, table_name))
                     self.assertEqual(result.matched_rows.to_dict("records"), [row])
 
             empty = await asyncio.to_thread(
                 alternate_probe.probe, caslib="approved", table_name=_ALTERNATE_TABLE, keyword="missing",
             )
-            self.assertEqual((empty.caslib, empty.table_name), ("approved", _ALTERNATE_TABLE))
+            self.assertEqual((empty.caslib, empty.table_name), (None, _ALTERNATE_TABLE))
             self.assertTrue(empty.matched_rows.empty)
             self.assertEqual(empty.matched_rows.columns.tolist(), list(self.alternate_row))
 
             full = await asyncio.to_thread(fixed_probe.read_table, caslib="approved", table_name="events")
-            self.assertEqual((full.caslib, full.table_name), ("approved", "events"))
+            self.assertEqual((full.caslib, full.table_name), (None, "events"))
 
             self.assertEqual(len(self.sessions), 4)
             async with httpx.AsyncClient(
@@ -242,7 +244,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                     ])
                     self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
                         "Q1", AnswerStatus.ANSWERED, RentalAnswer("Example Music", "Concert", start, end),
-                        AnswerSource("approved", "events", "event-001"),
+                        AnswerSource(None, "events", "event-001"),
                     ))
         self._assert_reads(2)
 
@@ -423,7 +425,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
                 "Q1", AnswerStatus.ANSWERED,
                 answer=RentalAnswer("Example Music", "Concert", "2026-01-05", "2026-01-11"),
-                source=AnswerSource("approved", "events", "event-001"),
+                source=AnswerSource(None, "events", "event-001"),
             ))
             rows.append({"row_id": "event-002"})
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), AnswerResult(
@@ -437,7 +439,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_mismatched_sources_and_contradictory_row_keys_return_query_failed(self) -> None:
         response: _CurrentResult = {
-            "caslib": "approved", "table_name": "events", "columns": list(_ROW),
+            "table_name": "events", "columns": list(_ROW),
             "matched_rows": [_ROW],
         }
 
@@ -453,12 +455,9 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         expected = AnswerResult("Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED)
         async with self._serve(server) as url:
             pipeline = self._pipeline(url)
-            for field in ("caslib", "table_name"):
-                with self.subTest(field=field):
-                    original_value = response[field]
-                    response[field] = "different"
-                    self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
-                    response[field] = original_value
+            response["table_name"] = "different"
+            self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
+            response["table_name"] = "events"
             response["matched_rows"] = [{key: value for key, value in _ROW.items() if key != "event"}]
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
 
@@ -495,7 +494,7 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
                         self.release_fetch.set()
 
                 full = full_read.result()
-                self.assertEqual((full.caslib, full.table_name), ("approved", "events"))
+                self.assertEqual((full.caslib, full.table_name), (None, "events"))
                 self.assertEqual(full.rows.to_dict("records"), [_ROW])
             finally:
                 self.release_fetch.set()

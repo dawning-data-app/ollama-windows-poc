@@ -27,14 +27,12 @@ _READ_TOOL = "read_cas_table"
 
 
 class _SearchResult(TypedDict):
-    caslib: str
     table_name: str
     columns: list[str]
     matched_rows: list[dict[str, object]]
 
 
 class _ReadResult(TypedDict):
-    caslib: str
     table_name: str
     columns: list[str]
     rows: list[dict[str, object]]
@@ -133,7 +131,6 @@ def create_server(
             columns = _column_names(result.matched_rows)
             rows = _records(result.matched_rows)
         return {
-            "caslib": result.caslib,
             "table_name": result.table_name,
             "columns": columns,
             "matched_rows": rows,
@@ -145,7 +142,6 @@ def create_server(
             columns = [column for column in _column_names(frame) if column in RENTAL_COLUMNS]
             rows = _records(frame.loc[:, columns])
         return {
-            "caslib": config.caslib,
             "table_name": config.table_name,
             "columns": columns,
             "rows": rows,

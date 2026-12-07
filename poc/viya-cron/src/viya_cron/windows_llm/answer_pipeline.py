@@ -118,7 +118,7 @@ type Answer = (
 
 @dataclass(frozen=True)
 class AnswerSource:
-    caslib: str
+    caslib: str | None
     table_name: str
     row_id: str | None = None
 
@@ -162,7 +162,9 @@ class TableQuestionHandler(QuestionHandler, ABC):
             return AnswerResult(
                 question_id, AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED
             )
-        if (result.caslib, result.table_name) != (self._caslib, self._table_name):
+        if result.table_name != self._table_name or (
+            result.caslib is not None and result.caslib != self._caslib
+        ):
             return AnswerResult(
                 question_id, AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED
             )

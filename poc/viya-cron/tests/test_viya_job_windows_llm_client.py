@@ -253,9 +253,9 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             agent.generate.assert_not_awaited()
 
             for state, conclusion, data, source in (
-                (AnswerState.ANSWERED, _CONCLUSION, row, AnswerSource(caslib, table_name, row["row_id"])),
+                (AnswerState.ANSWERED, _CONCLUSION, row, AnswerSource(None, table_name, row["row_id"])),
                 (AnswerState.NO_MATCH, "查無符合條件的資料。", row | {"event": "其他活動"},
-                 AnswerSource(caslib, table_name)),
+                 AnswerSource(None, table_name)),
                 (AnswerState.INDETERMINATE, "資料不足，無法判定。", None, None),
             ):
                 with self.subTest(state=state):

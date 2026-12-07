@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
+import json
 import os
 from pathlib import Path
 import socket
@@ -16,6 +17,7 @@ from unittest.mock import Mock, patch
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.types import CallToolResult, TextContent
 from pandas import DataFrame, Timestamp
 import uvicorn
 
@@ -89,6 +91,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             if self.cleanup_error:
                 raise RuntimeError(_BACKEND_DETAIL)
             return SimpleNamespace(severity=0)
+        self.assertEqual(options["table"], {"name": "events", "caslib": "approved"})
         if self.full_table is not None and self.full_table.empty:
             if action == "simple.numRows":
                 return _FetchResult(numrows=0)
@@ -97,7 +100,6 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             if action == "table.fetch":
                 return _FetchResult()
         self.assertEqual(action, "table.fetch")
-        self.assertEqual(options["table"], {"name": "events", "caslib": "approved"})
         if self.read_error:
             raise RuntimeError(_BACKEND_DETAIL)
         if self.full_table is not None:
@@ -127,15 +129,15 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             for name in ("keyword", "table_name"):
                 self.assertEqual(search_schema["properties"][name]["type"], "string")
             output_schema = tools[0].outputSchema
+            self.assertCountEqual(output_schema["properties"], ["table_name", "columns", "matched_rows"])
+            self.assertCountEqual(tools[1].outputSchema["properties"], ["table_name", "columns", "rows"])
             self.assertIn("columns", output_schema["required"])
             columns_schema = output_schema["properties"]["columns"]
             self.assertEqual(columns_schema["type"], "array")
             self.assertEqual(columns_schema["items"]["type"], "string")
 
             matches = await client.call_tool(_TOOL, _SEARCH_ARGS)
-            self.assertFalse(matches.isError)
-            self.assertEqual(matches.structuredContent, {
-                "caslib": "approved",
+            self._assert_tool_result(matches, {
                 "table_name": "events",
                 "columns": ["id", "name", "start", "note"],
                 "matched_rows": [
@@ -145,9 +147,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             })
 
             empty = await client.call_tool(_TOOL, dict(_SEARCH_ARGS, keyword="missing"))
-            self.assertFalse(empty.isError)
-            self.assertEqual(empty.structuredContent, {
-                "caslib": "approved",
+            self._assert_tool_result(empty, {
                 "table_name": "events",
                 "columns": ["id", "name", "start", "note"],
                 "matched_rows": [],
@@ -168,9 +168,7 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         ])
         async with self._client() as client:
             result = await client.call_tool(_READ_TOOL)
-        self.assertFalse(result.isError)
-        self.assertEqual(result.structuredContent, {
-            "caslib": "approved",
+        self._assert_tool_result(result, {
             "table_name": "events",
             "columns": ["row_id", "event"],
             "rows": [{"row_id": "july", "event": "July event"}, {"row_id": "august", "event": "August event"}],
@@ -185,9 +183,8 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         self.full_table = DataFrame(columns=["event", "source_month"])
         async with self._client() as client:
             result = await client.call_tool(_READ_TOOL)
-        self.assertFalse(result.isError)
-        self.assertEqual(result.structuredContent, {
-            "caslib": "approved", "table_name": "events", "columns": ["event", "source_month"], "rows": [],
+        self._assert_tool_result(result, {
+            "table_name": "events", "columns": ["event", "source_month"], "rows": [],
         })
         self.constructor.assert_called_once()
         self.assertEqual([call.args[0] for call in self.sessions[0].retrieve.call_args_list], [
@@ -199,14 +196,17 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         async with self._client() as client:
             for arguments in (
                 {}, {"keyword": "alpha"}, {"table_name": "events"},
-                dict(_SEARCH_ARGS, caslib="approved"),
+                dict(_SEARCH_ARGS, caslib="other"),
                 *(dict(_SEARCH_ARGS, **{name: value})
                   for name in _SEARCH_ARGS for value in (123, None, " \t")),
                 *(dict(_SEARCH_ARGS, table_name=name) for name in ("different", "EVENTS", " events ")),
             ):
                 with self.subTest(arguments=arguments):
                     self.assertTrue((await client.call_tool(_TOOL, arguments)).isError)
-            for arguments in ({"keyword": "alpha"}, {"table_name": "different"}, {"months": ["2026-07"]}):
+            for arguments in (
+                {"keyword": "alpha"}, {"table_name": "different"}, {"caslib": "other"},
+                {"months": ["2026-07"]},
+            ):
                 with self.subTest(arguments=arguments):
                     self.assertTrue((await client.call_tool(_READ_TOOL, arguments)).isError)
         self.constructor.assert_not_called()
@@ -247,6 +247,14 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         session = self.sessions[-1]
         self.assertEqual(session.retrieve.call_args.args, ("session.endsession",))
         session.close.assert_called_once_with()
+
+    def _assert_tool_result(self, result: CallToolResult, expected: dict[str, object]) -> None:
+        self.assertFalse(result.isError)
+        self.assertEqual(result.structuredContent, expected)
+        self.assertEqual(len(result.content), 1)
+        content = result.content[0]
+        self.assertIsInstance(content, TextContent)
+        self.assertEqual(json.loads(content.text), expected)
 
     def _assert_tool_error(self, result) -> None:
         self.assertTrue(result.isError)

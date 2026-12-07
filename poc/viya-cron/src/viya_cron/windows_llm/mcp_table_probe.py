@@ -57,14 +57,14 @@ class MCPTableProbe(TableProbe, TableReadProbe):
             {"keyword": keyword, "table_name": table_name}, "matched_rows",
         )
         columns = response.get("columns", list(rows[0]) if rows else [])
-        return CASTableProbeResult(caslib, table_name, self._frame(rows, columns))
+        return CASTableProbeResult(None, table_name, self._frame(rows, columns))
 
     def read_table(self, *, caslib: str, table_name: str) -> CASTableReadResult:
         response, rows = self._query(caslib, table_name, "read_cas_table", {}, "rows")
         frame = self._frame(rows, response.get("columns"))
         if not set(frame.columns).issubset(RENTAL_COLUMNS):
             raise ValueError("MCP full-table response contains unapproved columns.")
-        return CASTableReadResult(caslib, table_name, frame)
+        return CASTableReadResult(None, table_name, frame)
 
     def _query(
         self,
@@ -77,9 +77,7 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         if (caslib, table_name) != (self._caslib, self._table_name):
             raise ValueError("MCP lookup must use the approved CAS table.")
         response = asyncio.run(self._call(tool, arguments))
-        if not isinstance(response, dict) or (
-            response.get("caslib"), response.get("table_name")
-        ) != (caslib, table_name):
+        if not isinstance(response, dict) or response.get("table_name") != table_name:
             raise ValueError("MCP response must identify the approved CAS table.")
 
         rows = response.get(rows_key)
