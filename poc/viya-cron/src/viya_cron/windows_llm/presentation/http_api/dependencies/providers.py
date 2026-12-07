@@ -2,7 +2,9 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import timedelta
+from functools import partial
 from typing import Annotated
 
 import httpx
@@ -11,8 +13,12 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from viya_cron.windows_llm.agent import Agent
+from viya_cron.windows_llm.answer_pipeline import QuestionId
+from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
+from viya_cron.windows_llm.question_processor import QuestionProcessor
+from viya_cron.windows_llm.questions.q1.async_answer import Q1AnswerService
 
 from .config import (
     MCPClientConfig,
@@ -42,9 +48,8 @@ def get_opencode_agent(
     return OpenCodeAgent(client=client)
 
 
-async def get_mcp_session(
-    config: Annotated[MCPClientConfig, Depends(get_mcp_client_config)],
-) -> AsyncIterator[ClientSession]:
+@asynccontextmanager
+async def open_mcp_session(config: MCPClientConfig) -> AsyncIterator[ClientSession]:
     async with httpx.AsyncClient(
         headers={"Authorization": f"Bearer {config.token}"},
         timeout=config.timeout,
@@ -59,3 +64,19 @@ async def get_mcp_session(
                 async with asyncio.timeout(config.timeout):
                     await session.initialize()
                 yield session
+
+
+async def get_mcp_session(
+    config: Annotated[MCPClientConfig, Depends(get_mcp_client_config)],
+) -> AsyncIterator[ClientSession]:
+    async with open_mcp_session(config) as session:
+        yield session
+
+
+def get_question_processor(
+    config: Annotated[MCPClientConfig, Depends(get_mcp_client_config)],
+    agent: Annotated[Agent, Depends(get_opencode_agent)],
+) -> QuestionProcessor:
+    probe = AsyncMCPTableProbe(open_session=partial(open_mcp_session, config), timeout=config.timeout)
+    q1 = Q1AnswerService(probe, agent)
+    return QuestionProcessor({QuestionId.Q1.value: q1.answer})
