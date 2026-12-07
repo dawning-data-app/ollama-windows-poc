@@ -1,7 +1,8 @@
-"""Run the operator's login and session-table checks against an approved CAS."""
+"""Run the operator's session-table or batch-publish checks against an approved CAS."""
 
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
+from collections.abc import Iterator
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from datetime import UTC, datetime
 import getpass
 import json
@@ -22,11 +23,12 @@ from .integration.config.loader import Loader
 from .integration.config.models import Config
 from .integration.connection.factory import Factory
 from .integration.connection.protocols import ConnectionProvider
-from .integration.table.gateway import CASTableOperationError, Gateway
+from .integration.table.gateway import CASTableOperationError, CASTablePromoteError, Gateway
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 _CLEANUP_NOTE = "Unable to clean up CAS session"
+_PUBLISH_COLUMNS = ("question_id", "conclusion", "answer_state", "written_at")
 _TABLE_FAILURE_PREFIXES = {
     "write": ("CAS.upload failed:",),
     "read": ("table.fetch failed:", "simple.numRows failed:", "table.columnInfo failed:"),
@@ -193,11 +195,130 @@ def _run_checks(
     return 0
 
 
+def _publish_fixture() -> DataFrame:
+    return DataFrame(
+        [
+            ("Q1", "場館共有兩筆預約。", "已作答", "2026-01-01T00:00:00Z"),
+            ("Q2", "未找到符合條件的活動。", "無符合資料", "2026-01-01T00:00:01Z"),
+            ("Q3", "本月舉辦三場活動。", "已作答", "2026-01-01T00:00:02Z"),
+            ("Q4", "總計售出五十張門票。", "已作答", "2026-01-01T00:00:03Z"),
+            ("Q5", "目前資料不足以判定。", "資料不足", "2026-01-01T00:00:04Z"),
+            ("Q6", "週末的場次最多。", "已作答", "2026-01-01T00:00:05Z"),
+        ],
+        columns=_PUBLISH_COLUMNS,
+        dtype=object,
+    )
+
+
+def _utc_timestamp(value: str) -> str:
+    timestamp = datetime.fromisoformat(value)
+    if timestamp.tzinfo is None:
+        raise ValueError("Expected a timestamp with a timezone")
+    return timestamp.astimezone(UTC).isoformat()
+
+
+def _check_publish_data(actual: DataFrame, expected: DataFrame) -> None:
+    if list(actual.columns) != list(_PUBLISH_COLUMNS) or len(actual) != len(expected):
+        raise _CheckFailed("data_mismatch", definitive=True)
+    try:
+        normalized = actual.assign(written_at=actual["written_at"].map(_utc_timestamp))
+        assert_frame_equal(
+            normalized.sort_values("question_id", ignore_index=True), expected,
+            check_dtype=False, check_exact=True,
+        )
+    except (AssertionError, TypeError, ValueError, OverflowError):
+        raise _CheckFailed("data_mismatch", definitive=True) from None
+
+
+@contextmanager
+def _publish_session(
+    provider: ConnectionProvider[swat.CAS], evidence: dict[str, object], cleanup_key: str,
+) -> Iterator[Gateway]:
+    body_error = None
+    try:
+        with provider.connect() as session:
+            evidence[cleanup_key] = "unconfirmed"
+            try:
+                yield Gateway(session)
+            except (Exception, KeyboardInterrupt) as error:
+                body_error = error
+                raise
+    except (Exception, KeyboardInterrupt) as error:
+        if error is body_error and _CLEANUP_NOTE not in getattr(error, "__notes__", ()):
+            evidence[cleanup_key] = "passed"
+        raise
+    else:
+        evidence[cleanup_key] = "passed"
+
+
+def _run_publish_checks(
+    provider: ConnectionProvider[swat.CAS], caslib: str, name: str, evidence: dict[str, object],
+) -> int:
+    stage = "validate"
+    evidence.update(table=name, write_session_cleanup="not_run", verify_session_cleanup="not_run")
+    try:
+        expected = _publish_fixture()
+        if (
+            list(expected.columns) != list(_PUBLISH_COLUMNS)
+            or expected.empty
+            or not all(
+                isinstance(value, str) and value == value.rstrip()
+                for row in expected.itertuples(index=False, name=None) for value in row
+            )
+            or expected["question_id"].eq("").any()
+            or not expected["question_id"].is_unique
+        ):
+            raise _CheckFailed("invalid_publish_batch", definitive=True)
+        expected = expected.assign(written_at=expected["written_at"].map(_utc_timestamp))
+        expected = expected.astype(object).sort_values("question_id", ignore_index=True)
+
+        # Separate the names even if the operator chose our normal staging prefix.
+        prefix = "e2e_tmp_" if name.casefold().startswith("e2e_stg_") else "e2e_stg_"
+        staging = prefix + uuid4().hex[:24]
+        stage = "open_write_session"
+        with _publish_session(provider, evidence, "write_session_cleanup") as gateway:
+            stage = "check_target"
+            if gateway.exists(name, caslib=caslib):
+                raise _CheckFailed("target_exists", definitive=True)
+            stage = "upload"
+            gateway.write(staging, expected, caslib=caslib, replace=False)
+            stage = "verify_stage"
+            _check_publish_data(gateway.read(staging, caslib=caslib), expected)
+            stage = "promote"
+            gateway.promote(staging, caslib=caslib, target=name)
+            stage = "close_write_session"
+
+        stage = "open_verify_session"
+        with _publish_session(provider, evidence, "verify_session_cleanup") as gateway:
+            stage = "verify_global"
+            if not gateway.is_global(name, caslib=caslib):
+                raise _CheckFailed("global_scope_unconfirmed", definitive=False)
+            _check_publish_data(gateway.read(name, caslib=caslib), expected)
+            stage = "close_verify_session"
+    except (Exception, KeyboardInterrupt) as error:
+        kind = "failed"
+        if isinstance(error, _CheckFailed) and str(error) == "target_exists":
+            kind = "name_conflict"
+        elif stage in ("promote", "close_write_session", "open_verify_session", "verify_global"):
+            kind = "unconfirmed"
+        reason = str(error) if isinstance(error, _CheckFailed) else f"{stage}_{kind}"
+        if isinstance(error, CASTablePromoteError):
+            kind = reason = error.kind
+        evidence.update(kind=kind, stage=stage, reason=reason)
+        if stage == "validate":
+            return 2
+        return 3 if kind == "unconfirmed" else 1
+
+    evidence.update(kind="passed", stage=stage)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--input-root", required=True, type=Path)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--caslib", required=True)
+    parser.add_argument("--publish-table", metavar="NAME", help="Publish the synthetic batch to NAME")
     evidence = dict.fromkeys(("connection", "login", "write", "read", "compare", "cleanup"), "not_run")
     evidence.update(
         utc=datetime.now(UTC).isoformat(),
@@ -209,6 +330,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         args = parser.parse_args(argv)
+        if args.publish_table is not None:
+            for stage in ("connection", "login", "write", "read", "compare", "cleanup"):
+                del evidence[stage]
+            evidence.update(
+                mode="publish", kind="failed", stage="validate",
+                write_session_cleanup="not_run", verify_session_cleanup="not_run",
+            )
+            if not args.publish_table.strip() or args.publish_table != args.publish_table.strip():
+                raise _PreflightError("invalid_publish_table")
         if not args.caslib.strip():
             raise _PreflightError("invalid_caslib")
         if (
@@ -238,7 +368,10 @@ def main(argv: list[str] | None = None) -> int:
                 "cas.connection_retries", 1,
             ),
         ):
-            exit_code = _run_checks(provider, args.caslib, evidence)
+            if args.publish_table is None:
+                exit_code = _run_checks(provider, args.caslib, evidence)
+            else:
+                exit_code = _run_publish_checks(provider, args.caslib, args.publish_table, evidence)
 
     evidence["status"] = ("passed", "failed", "not_run", "indeterminate")[exit_code]
     print(json.dumps(evidence))

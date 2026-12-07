@@ -34,3 +34,13 @@ class Writer(Protocol):
     ) -> None:
         """Create or explicitly replace a session-scoped table."""
         ...
+
+
+class Promoter(Protocol):
+    def promote(self, name: str, *, caslib: str, target: str) -> None:
+        """Promote a session table to a new global name in the same caslib."""
+        ...
+
+    def is_global(self, name: str, *, caslib: str) -> bool:
+        """Return whether the visible table has global scope."""
+        ...

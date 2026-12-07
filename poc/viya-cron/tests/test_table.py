@@ -2,17 +2,20 @@
 
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 from pandas import DataFrame
 from pandas.testing import assert_frame_equal
-from swat import CAS, SASDataFrame
+from swat import CAS, SASDataFrame, option_context
+from swat.cas.connection import RETRY_ACTION_CODE, SESSION_ABORTED_CODE
+from swat.cas.response import CASResponse
 from swat.cas.rest.connection import REST_CASConnection
+from swat.cas.rest.response import REST_CASResponse
 from swat.cas.results import CASResults
-from swat.exceptions import SWATError
+from swat.exceptions import SWATCASActionError, SWATError
 
-from viya_cron.integration.table.gateway import CASTableOperationError, Gateway
-from viya_cron.integration.table.protocols import Reader, Writer
+from viya_cron.integration.table.gateway import CASTableOperationError, CASTablePromoteError, Gateway
+from viya_cron.integration.table.protocols import Promoter, Reader, Writer
 
 
 def cas_result(severity: int = 0, *, status: str | None = None, **values: object) -> CASResults:
@@ -28,7 +31,7 @@ class GatewayTests(unittest.TestCase):
         self.gateway = Gateway(self.session)
 
     def test_gateway_explicitly_inherits_the_protocols(self) -> None:
-        self.assertEqual(Gateway.__bases__, (Reader, Writer))
+        self.assertEqual(Gateway.__bases__, (Reader, Writer, Promoter))
         self.session.assert_not_called()
         self.session.close.assert_not_called()
 
@@ -41,6 +44,20 @@ class GatewayTests(unittest.TestCase):
                 self.session.retrieve.assert_called_once_with(
                     "table.tableExists", name="Answers", caslib="TEST"
                 )
+
+    def test_is_global_requires_global_scope(self) -> None:
+        for status, expected in ((0, False), (1, False), (2, True)):
+            with self.subTest(status=status):
+                self.session.retrieve.return_value = cas_result(exists=status)
+                self.assertIs(self.gateway.is_global("Answers", caslib="TEST"), expected)
+        self.session.retrieve.assert_called_with("table.tableExists", name="Answers", caslib="TEST")
+        self.session.retrieve.return_value = cas_result(exists=3)
+        with self.assertRaisesRegex(ValueError, "Unexpected existence status"):
+            self.gateway.is_global("Answers", caslib="TEST")
+        self.session.retrieve.return_value = cas_result(2)
+        with self.assertRaises(CASTableOperationError) as caught:
+            self.gateway.is_global("Answers", caslib="TEST")
+        self.assertEqual(caught.exception.operation, "is_global")
 
     def test_list_tables_keeps_order_and_case(self) -> None:
         self.session.retrieve.return_value = cas_result(
@@ -245,12 +262,94 @@ class GatewayTests(unittest.TestCase):
             return Mock()
 
         transport.upload.side_effect = inspect_upload
+        batch = DataFrame({
+            "question_id": ["001"], "conclusion": ["核對通過"], "answer_state": ["已作答"],
+            "written_at": ["2026-01-01T00:00:00Z"],
+        }, dtype=object)
         with patch.object(CAS, "_get_results", return_value=cas_result(casTable=object())):
-            Gateway(session).write("Answers", DataFrame({"id": [1], "answer": ["核對通過"]}), caslib="TEST")
+            Gateway(session).write("Answers", batch, caslib="TEST")
         transport.upload.assert_called_once()
         path, csv, params = uploaded[0]
         self.assertFalse(path.exists())
-        self.assertEqual(csv, "id,answer\n1,核對通過\n")
+        self.assertEqual(csv, "question_id,conclusion,answer_state,written_at\n"
+                         "001,核對通過,已作答,2026-01-01T00:00:00Z\n")
+        self.assertEqual(params["importoptions"]["vars"], {
+            column: {"type": "varchar"} for column in batch.columns
+        })
         self.assertEqual(params["casout"], {
             "name": "Answers", "caslib": "TEST", "replace": False, "promote": False,
         })
+
+
+class GatewayPromoteTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.session = MagicMock(spec=CAS)
+        self.gateway = Gateway(self.session)
+        self.enterContext(option_context("cas.connection_retries", 1, "cas.print_messages", False))
+
+    def response(self, severity: str, code: int, status: str = "", *messages: str) -> CASResponse:
+        return CASResponse(REST_CASResponse({
+            "disposition": {"severity": severity, "statusCode": code, "formattedStatus": status},
+            "logEntries": [{"message": message} for message in messages],
+        }), connection=self.session)
+
+    def test_promote_invokes_once_with_explicit_source_and_target(self) -> None:
+        self.session.__iter__.return_value = [self.response("Normal", 0)]
+        self.gateway.promote("Stage", caslib="TEST", target="Answers")
+        self.session.invoke.assert_called_once_with(
+            "table.promote", name="Stage", caslib="TEST", target="Answers", targetLib="TEST", drop=True,
+        )
+        self.session.retrieve.assert_not_called()
+
+    def test_promote_rejects_retry_configuration_before_invoke(self) -> None:
+        with option_context("cas.connection_retries", 2):
+            with self.assertRaises(CASTablePromoteError) as caught:
+                self.gateway.promote("Stage", caslib="TEST", target="Answers")
+        self.assertEqual(caught.exception.kind, "failed")
+        self.session.invoke.assert_not_called()
+
+    def test_promote_classifies_only_explicit_same_target_rejection_as_conflict(self) -> None:
+        collision = "ERROR: The target table ANSWERS of the promotion already exists."
+        for response, kind in (
+            (self.response("Error", 1, "Action failed", collision), "name_conflict"),
+            (self.response("Error", 1, collision.replace("ANSWERS", "Other")), "failed"),
+            (self.response("Error", 1, "Not authorized"), "failed"),
+        ):
+            with self.subTest(kind=kind, status=response.disposition.status):
+                self.session.reset_mock()
+                self.session.__iter__.return_value = [response]
+                with self.assertRaises(CASTablePromoteError) as caught:
+                    self.gateway.promote("Stage", caslib="TEST", target="Answers")
+                self.assertEqual(caught.exception.kind, kind)
+                self.session.invoke.assert_called_once()
+
+    def test_promote_uses_disposition_from_swat_action_error(self) -> None:
+        response = self.response("Error", 1, "The target table Answers of the promotion already exists.")
+        self.session.__iter__.side_effect = SWATCASActionError("raw message", response, self.session)
+        with self.assertRaises(CASTablePromoteError) as caught:
+            self.gateway.promote("Stage", caslib="TEST", target="Answers")
+        self.assertEqual(caught.exception.kind, "name_conflict")
+        self.assertNotIn("raw message", str(caught.exception))
+        self.session.invoke.assert_called_once()
+
+    def test_promote_never_resubmits_unconfirmed_actions(self) -> None:
+        for responses in (
+            [], [self.response("Warning", 1)], [self.response("Unknown", 1)],
+            [self.response("Normal", 1)], [object()],
+            [self.response("Error", RETRY_ACTION_CODE)],
+            [self.response("Error", SESSION_ABORTED_CODE)],
+        ):
+            with self.subTest(responses=responses):
+                self.session.reset_mock()
+                self.session.__iter__.return_value = responses
+                with self.assertRaises(CASTablePromoteError) as caught:
+                    self.gateway.promote("Stage", caslib="TEST", target="Answers")
+                self.assertEqual(caught.exception.kind, "unconfirmed")
+                self.session.invoke.assert_called_once()
+
+        self.session.reset_mock()
+        self.session.invoke.side_effect = SWATError("lost response")
+        with self.assertRaises(CASTablePromoteError) as caught:
+            self.gateway.promote("Stage", caslib="TEST", target="Answers")
+        self.assertEqual(caught.exception.kind, "unconfirmed")
+        self.session.invoke.assert_called_once()

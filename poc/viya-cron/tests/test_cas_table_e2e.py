@@ -9,7 +9,8 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import ANY, Mock, call, patch
+from types import SimpleNamespace
+from unittest.mock import ANY, MagicMock, Mock, call, patch
 import warnings
 
 from pandas import DataFrame
@@ -210,6 +211,175 @@ class CasTableE2ETests(unittest.TestCase):
         result = self.execute(2, [*self.args, "--password", self.secret])
         self.assertEqual(result["reason"], "invalid_arguments")
         self.cas.assert_not_called()
+
+    def publish_sessions(self, data: DataFrame | None = None) -> tuple[MagicMock, Mock, Mock]:
+        if data is None:
+            data = cas_table_e2e._publish_fixture()
+        writer, verifier = MagicMock(), Mock()
+        writer.upload.return_value = cas_result(casTable=object())
+        writer.__iter__.return_value = [SimpleNamespace(disposition=SimpleNamespace(
+            severity=0, status_code=0,
+        ))]
+        writer.retrieve.side_effect = [cas_result(exists=0), cas_result(Fetch=data), cas_result()]
+        verifier.retrieve.side_effect = [cas_result(exists=2), cas_result(Fetch=data), cas_result()]
+        self.cas.reset_mock()
+        self.cas.side_effect = [writer, verifier]
+        return writer, verifier, self.cas
+
+    def execute_publish(self, expected_exit: int) -> dict:
+        return self.execute(expected_exit, [*self.args, "--publish-table", "POC_Acceptance"])
+
+    def test_publish_writes_once_and_confirms_after_writer_closes(self) -> None:
+        readback = cas_table_e2e._publish_fixture().iloc[::-1].copy()
+        readback.loc[0, "written_at"] = "2026-01-01T08:00:00+08:00"
+        writer, verifier, connect = self.publish_sessions(readback)
+        timeline = Mock()
+        timeline.attach_mock(writer, "writer")
+        timeline.attach_mock(verifier, "verifier")
+        timeline.attach_mock(connect, "connect")
+
+        result = self.execute_publish(0)
+
+        self.assertEqual(result["mode"], "publish")
+        self.assertEqual(result["stage"], "close_verify_session")
+        self.assertEqual(result["write_session_cleanup"], "passed")
+        self.assertEqual(result["verify_session_cleanup"], "passed")
+        staging = writer.upload.call_args.kwargs["casout"]["name"]
+        self.assertNotEqual(staging, result["table"])
+        payload = writer.upload.call_args.args[0]
+        self.assertEqual(len(payload), 6)
+        self.assertEqual(payload.loc[0, "answer_state"], "已作答")
+        self.assertEqual(timeline.mock_calls, [
+            call.connect(ANY, port=55232, username="sample-user", password=self.secret,
+                         protocol="https", path="", ssl_ca_list=ANY),
+            call.writer.retrieve("table.tableExists", name="POC_Acceptance", caslib="TEST"),
+            call.writer.upload(ANY, casout={"name": staging, "caslib": "TEST",
+                                          "replace": False, "promote": False}),
+            call.writer.retrieve("table.fetch", table={"name": staging, "caslib": "TEST"},
+                                 index=False, to=2**63 - 2),
+            call.writer.invoke("table.promote", name=staging, caslib="TEST",
+                               target="POC_Acceptance", targetLib="TEST", drop=True),
+            call.writer.__iter__(),
+            call.writer.retrieve("session.endsession", _messagelevel="error", _apptag="UI"),
+            call.writer.close(),
+            call.connect(ANY, port=55232, username="sample-user", password=self.secret,
+                         protocol="https", path="", ssl_ca_list=ANY),
+            call.verifier.retrieve("table.tableExists", name="POC_Acceptance", caslib="TEST"),
+            call.verifier.retrieve("table.fetch", table={"name": "POC_Acceptance", "caslib": "TEST"},
+                                   index=False, to=2**63 - 2),
+            call.verifier.retrieve("session.endsession", _messagelevel="error", _apptag="UI"),
+            call.verifier.close(),
+        ])
+
+    def test_partial_batch_and_invalid_fixture(self) -> None:
+        partial = cas_table_e2e._publish_fixture().iloc[:2].copy()
+        writer, _, connect = self.publish_sessions(partial)
+        with patch.object(cas_table_e2e, "_publish_fixture", return_value=partial):
+            self.execute_publish(0)
+        self.assertEqual(len(writer.upload.call_args.args[0]), 2)
+
+        connect.reset_mock()
+        invalid = partial.assign(conclusion="文字 ")
+        with patch.object(cas_table_e2e, "_publish_fixture", return_value=invalid):
+            result = self.execute_publish(2)
+        self.assertEqual(result["stage"], "validate")
+        connect.assert_not_called()
+
+    def test_invalid_target_skips_config_and_connection(self) -> None:
+        result = self.execute(2, [*self.args, "--publish-table", " "])
+        self.assertEqual(result["reason"], "invalid_publish_table")
+        self.commit.assert_not_called()
+        self.cas.assert_not_called()
+
+    def test_existing_target_preserves_table_without_upload(self) -> None:
+        writer, _, connect = self.publish_sessions()
+        writer.retrieve.side_effect = [cas_result(exists=2), cas_result()]
+        result = self.execute_publish(1)
+        self.assertEqual((result["kind"], result["stage"]), ("name_conflict", "check_target"))
+        writer.upload.assert_not_called()
+        writer.invoke.assert_not_called()
+        connect.assert_called_once()
+
+    def test_upload_and_staging_mismatch_stop_before_promote(self) -> None:
+        for stage in ("upload", "verify_stage"):
+            with self.subTest(stage=stage):
+                writer, _, connect = self.publish_sessions()
+                if stage == "upload":
+                    writer.upload.return_value = cas_result(2, status=self.secret)
+                    writer.retrieve.side_effect = [cas_result(exists=0), cas_result(2)]
+                else:
+                    wrong = cas_table_e2e._publish_fixture().assign(conclusion=self.secret)
+                    writer.retrieve.side_effect = [cas_result(exists=0), cas_result(Fetch=wrong), cas_result()]
+                result = self.execute_publish(1)
+                self.assertEqual((result["kind"], result["stage"]), ("failed", stage))
+                if stage == "upload":
+                    self.assertEqual(result["write_session_cleanup"], "unconfirmed")
+                writer.invoke.assert_not_called()
+                connect.assert_called_once()
+
+    def test_race_conflict_rejection_and_lost_reply_do_not_open_verification(self) -> None:
+        for kind, code, status in (
+            ("name_conflict", 1, "The target table POC_Acceptance of the promotion already exists."),
+            ("failed", 1, "No permission"),
+            ("unconfirmed", 3, None),
+        ):
+            with self.subTest(kind=kind):
+                writer, _, connect = self.publish_sessions()
+                if status is None:
+                    writer.invoke.side_effect = SWATError(self.secret)
+                else:
+                    writer.__iter__.return_value = [SimpleNamespace(
+                        disposition=SimpleNamespace(severity=2, status_code=1, status=status), messages=[],
+                    )]
+                result = self.execute_publish(code)
+                self.assertEqual((result["kind"], result["stage"]), (kind, "promote"))
+                writer.invoke.assert_called_once()
+                self.assertEqual([invocation.args[0] for invocation in writer.retrieve.call_args_list],
+                                 ["table.tableExists", "table.fetch", "session.endsession"])
+                connect.assert_called_once()
+
+    def test_writer_cleanup_failure_stops_before_opening_verification(self) -> None:
+        writer, _, connect = self.publish_sessions()
+        writer.close.side_effect = SWATError(self.secret)
+        result = self.execute_publish(3)
+        self.assertEqual((result["kind"], result["stage"]), ("unconfirmed", "close_write_session"))
+        self.assertEqual(result["write_session_cleanup"], "unconfirmed")
+        self.assertEqual(result["verify_session_cleanup"], "not_run")
+        connect.assert_called_once()
+
+    def test_connection_failures_before_and_after_promote_are_distinct(self) -> None:
+        writer, _, connect = self.publish_sessions()
+        connect.side_effect = SWATError(self.secret)
+        result = self.execute_publish(1)
+        self.assertEqual((result["kind"], result["stage"]), ("failed", "open_write_session"))
+        writer.invoke.assert_not_called()
+
+        writer, _, connect = self.publish_sessions()
+        connect.side_effect = [writer, SWATError(self.secret)]
+        result = self.execute_publish(3)
+        self.assertEqual((result["kind"], result["stage"]), ("unconfirmed", "open_verify_session"))
+        self.assertEqual(result["write_session_cleanup"], "passed")
+        self.assertEqual(result["verify_session_cleanup"], "not_run")
+
+    def test_global_scope_and_full_readback_are_required(self) -> None:
+        for scope in (1, 2):
+            with self.subTest(scope=scope):
+                _, verifier, _ = self.publish_sessions()
+                responses = [cas_result(exists=scope)]
+                if scope == 2:
+                    responses.append(cas_result(Fetch=cas_table_e2e._publish_fixture().iloc[:-1]))
+                verifier.retrieve.side_effect = [*responses, cas_result()]
+                result = self.execute_publish(3)
+                self.assertEqual((result["kind"], result["stage"]), ("unconfirmed", "verify_global"))
+                self.assertEqual(result["verify_session_cleanup"], "passed")
+                verifier.close.assert_called_once()
+
+    def test_verified_batch_with_failed_verifier_cleanup_stays_published(self) -> None:
+        _, verifier, _ = self.publish_sessions()
+        verifier.close.side_effect = SWATError(self.secret)
+        result = self.execute_publish(1)
+        self.assertEqual((result["kind"], result["stage"]), ("failed", "close_verify_session"))
+        self.assertEqual(result["verify_session_cleanup"], "unconfirmed")
 
 
 class VerifiedCommitTests(unittest.TestCase):
