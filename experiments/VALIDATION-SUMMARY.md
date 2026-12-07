@@ -513,6 +513,21 @@ PR #42 以 #43 的具名工具為基底。`read_cas_table(table_name)` 成功回
 
 PR #42 於 2026-12-07 18:02:52（UTC+8）合併至 `main` 並關閉，合併提交為 `80a7393`，驗收 tag 為 `viya-cron-cas-mcp-omit-caslib-v0.1.0`。 [PR #42](https://github.com/dawning-data-app/ollama-windows-poc/pull/42) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-omit-caslib-v0.1.0)
 
+## SAS Viya Cron OpenCode 結構化作答
+
+OpenCode Server 由 `viya-cron-answer.md` 載入固定作答規則，Python Client 傳入題文、查詢判定與 JSON Schema，從 `info.structured` 驗證 `answered` 或 `no_answer` 並清理 session。Q1 的 `answer_state` 由查詢判定提供，所以 Agent 能用 `answered` 回傳「查無資料」或「無法判定」的結論。 [Agent 契約與輸入範例](../poc/viya-cron/config/.opencode/agents/viya-cron-answer.md) · [Q1 HTTP 契約](../poc/viya-cron/src/viya_cron/windows_llm/presentation/http-contract.md)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 鎖檔與離線回歸 | 通過。合併提交 `cd106d0` 通過 `uv lock --offline --check` 與 247 項完整離線測試。涵蓋回傳驗證、Q1 HTTP 錯誤映射、逾時與取消清理及 session 隔離。 |
+| 本機 OpenCode 與 Ollama | PR 最終提交 `ed2a1a7` 及合併提交 `cd106d0` 的五組合成 inline 案例均通過。涵蓋 Q1 有租用資料、查無資料與查詢失敗，及 Q6 涵蓋期間、Q4 重疊紀錄。使用 macOS arm64、OpenCode `1.19.5` 與本機 Ollama `qwen3.5:9b`。五組均取得 `answered` 與繁中結論，驗收後 session 數為零。 |
+| File part 與輸入契約 | 第五組 JSON 與 file part 格式已比對 Client、Schema 及 ContextBuilder。Client 接線、檔案讀取完整性及 file part 實機驗證留待後續。合併後的 `AnswerReason` 含 `source_missing`，Agent Markdown 的原因表尚未列入。 |
+| Codex Code Review | 已完成對 PR 最終提交 `ed2a1a7` 的審查，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/44#issuecomment-7478535879) |
+
+實機案例使用合成資料，從 Python Client 驗證 OpenCode 作答。Q1 對新版具名 CAS MCP 的遷移與真實 CAS 往返留待後續驗收。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線回歸。 [本機啟動與 Q1 驗收](../poc/viya-cron/README.md#驗證-q1-結構化作答)
+
+PR #44 於 2026-12-07 18:06:19（UTC+8）合併至 `main` 並關閉，合併提交為 `cd106d0`，驗收 tag 為 `viya-cron-opencode-agent-v0.4.0`。 [PR #44](https://github.com/dawning-data-app/ollama-windows-poc/pull/44) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-opencode-agent-v0.4.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |

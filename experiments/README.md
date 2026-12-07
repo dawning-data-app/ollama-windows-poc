@@ -92,3 +92,5 @@ PR #41 已將六題 Viya Job 的合法結果接到 CAS 批次發布流程並合�
 PR #43 已將 Q2–Q6 的 CAS 月表作答合併至 `main`。MCP 在單一設定資料館提供具名全表讀取及存在性查詢，作答端依題意選月表和租用欄位。合併提交 `c16d73d` 通過鎖檔檢查、31 項 MCP 定向測試及 244 項完整離線回歸，標記為 `viya-cron-q2-q6-mcp-answer-v0.2.0`。舊 Q1 同步 Python 與非同步 HTTP 呼叫依賴已移除的搜尋工具，遷移由後續 topic 處理。 [Q2–Q6 月表驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q2q6-cas-月表具名唯讀) · [PR #43](https://github.com/dawning-data-app/ollama-windows-poc/pull/43)
 
 PR #42 已將具名唯讀 CAS MCP 成功回應移除 `caslib` 的變更合併至 `main`。全表讀取和存在性查詢依表名核對回應，Server 使用啟動設定的資料館。合併提交 `80a7393` 通過鎖檔檢查及 245 項完整離線回歸，標記為 `viya-cron-cas-mcp-omit-caslib-v0.1.0`。 [回應契約驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-具名唯讀-cas-mcp-省略-caslib) · [PR #42](https://github.com/dawning-data-app/ollama-windows-poc/pull/42)
+
+PR #44 已將 OpenCode 結構化作答合併至 `main`。Server 載入具名 Agent Markdown，Python Client 送出 JSON Schema 並驗證 `state` 與 `answer`，Q1 對外沿用既有 HTTP 契約。合併提交 `cd106d0` 通過鎖檔檢查及 247 項完整離線回歸，標記為 `viya-cron-opencode-agent-v0.4.0`。本機 OpenCode 與 Ollama 重跑五組合成 inline 案例均通過。File part 仍為規劃範例。 [結構化作答驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-結構化作答) · [PR #44](https://github.com/dawning-data-app/ollama-windows-poc/pull/44)
