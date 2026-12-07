@@ -448,7 +448,7 @@ PR #39 於 2026-12-07 14:06:38（UTC+8）合併至 `main` 並關閉，合併提�
 | 鎖檔與離線回歸 | 通過。PR 最終提交 `0a8ca39` 通過 5 項定向測試及 202 項完整離線測試。實際合併提交 `176d86d` 通過 `uv lock --offline --check`、5 項定向測試及 227 項完整離線測試。 |
 | Codex Code Review | 已審查 PR 最終提交 `0a8ca39`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/38#issuecomment-7473582039) |
 
-合併驗收使用 macOS arm64、CPython `3.12.12` 與本機替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。實際 Windows 六題接線、Viya Runner 與 CAS 寫入整合及排程部署留待後續驗收。
+合併驗收使用 macOS arm64、CPython `3.12.12` 與本機替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。PR #41 後續完成 Runner 與 CAS 批次發布的本機整合驗收。實際 Windows 六題接線與排程部署仍待驗收。 [批次發布整合驗收](#sas-viya-cron-viya-job-批次結果發布至-cas)
 
 PR #38 於 2026-12-07 14:14:29（UTC+8）合併至 `main` 並關閉，合併提交為 `176d86d`，驗收 tag 為 `viya-cron-batch-runner-v0.1.0`。 [PR #38](https://github.com/dawning-data-app/ollama-windows-poc/pull/38) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-batch-runner-v0.1.0)
 
@@ -466,6 +466,21 @@ PR #38 於 2026-12-07 14:14:29（UTC+8）合併至 `main` 並關閉，合併提�
 合併驗收使用 macOS arm64、CPython `3.12.12` 與本機替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。真實 CAS 與 Windows 部署留待後續驗收。
 
 PR #40 於 2026-12-07 15:30:36（UTC+8）合併至 `main` 並關閉，合併提交為 `a540f9b`，驗收 tag 為 `viya-cron-cas-mcp-server-v0.1.0`。 [PR #40](https://github.com/dawning-data-app/ollama-windows-poc/pull/40) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-server-v0.1.0)
+
+## SAS Viya Cron Viya Job 批次結果發布至 CAS
+
+`run_batch(client, writer)` 可注入 `CASBatchWriter`，將本輪合法列一次寫入 session 暫存表，核對後才 promote。寫入 session 確認結束後，才由獨立 session 核對 global scope、題號、結論、繁中作答狀態與 UTC `written_at`。核對及清理成功後回報 `accepted`。手動驗收 CLI 的 `--publish-table` 模式共用發布流程並保留其輸出契約。 [批次 Writer](../poc/viya-cron/src/viya_cron/viya_job/cas_batch_writer.py) · [共用發布流程](../poc/viya-cron/src/viya_cron/integration/table/batch_publish.py)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 整批交付與獨立讀回 | 離線通過。六題全合法時發布六筆，一題回應無效時發布其餘五筆。核對合法的「作答失敗」仍交付、結論尾端空白處理及等價 UTC 時刻。全無合法列時回報 `skipped`，CAS 呼叫為零。 [整合測試](../poc/viya-cron/tests/test_viya_job_cas_batch_publish.py) |
+| 部分寫入、同名與未確認發布 | 離線通過。替身讓前四筆留在暫存表，第 5 筆失敗後 promote 為零次。清理後另一個 session 查無該批 global 表。既有同名表保留，發布結果未確認時回報 `failed` 並保留六題摘要。成功與失敗後均還原 SWAT 選項。 [整合測試](../poc/viya-cron/tests/test_viya_job_cas_batch_publish.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `2889060` 通過鎖檔檢查與 234 項完整離線測試。合併提交 `ce4a41f` 通過 `uv lock --offline --check`、7 項批次發布整合測試、21 項手動 CLI 回歸及 238 項完整離線測試。 |
+| Codex Code Review | 已審查 PR 最終提交 `2889060`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/41#issuecomment-7476216548) |
+
+驗收使用 macOS arm64、CPython `3.12.12` 與本機 HTTP、CAS session 替身。在 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。CAS 實機驗收待管理者指定核准的 caslib 與本輪專用表名。正式 Windows 六題往返與排程部署另行驗收。
+
+PR #41 於 2026-12-07 16:26:40（UTC+8）合併至 `main` 並關閉，合併提交為 `ce4a41f`，驗收 tag 為 `viya-cron-job-cas-publish-v0.1.0`。 [PR #41](https://github.com/dawning-data-app/ollama-windows-poc/pull/41) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-job-cas-publish-v0.1.0)
 
 ## Local Excel POC
 
