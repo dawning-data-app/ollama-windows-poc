@@ -245,8 +245,9 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 ### Q1 透過本機唯讀 MCP 作答
 
 啟動[唯讀 MCP 服務](#windows-唯讀-cas-mcp-server)時，指定與 Python 呼叫端相同的
-核准表，以 `--search-column event` 搜尋。服務回傳同次查詢的表來源、欄名及候選列。
-使用現有同步入口即可取得 Q1 結果。
+核准表，以 `--search-column event` 搜尋。`MCPTableProbe` 會傳出設定的 `table_name`，
+並核對回應的 `caslib` 和 `table_name`。服務回傳同次查詢的來源、欄名及候選列。
+請配對更新 MCP Server 與同步 Probe，再使用現有同步入口取得 Q1 結果。
 
 ```python
 import os
@@ -266,8 +267,8 @@ result = pipeline.run("Q1")
 ```
 
 在異步呼叫端可使用 `await asyncio.to_thread(pipeline.run, "Q1")`。
-新版服務的零筆回應用 `columns` 證明必要欄位。舊版零筆回應保留表來源並回
-`Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗回
+服務的零筆回應用 `columns` 證明必要欄位。若回應缺少欄位證據，既有作答流程保留
+表來源並回 `Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗回
 `Indeterminate / query_failed`。合成表的成功案例使用原有 `YYYY-MM-DD` 字串
 和穩定的非空字串 `row_id`。
 
@@ -786,18 +787,26 @@ PYTHONPATH=src uv run --locked python -P -m viya_cron.cas_table_e2e \
 
 Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
 `http://127.0.0.1:8766/mcp`。服務使用官方 `mcp` 1.30.0 的內建 `FastMCP`，
-提供 `search_cas_table(keyword)` 與 `read_cas_table()`。啟動時指定一張已核准的 CAS 表及查詢欄位。搜尋比對沿用
-`CASTableProbe` 的不分大小寫字面搜尋。成功回應包含 `caslib`、`table_name`、
+提供 `search_cas_table(keyword, table_name)` 與 `read_cas_table()`。搜尋工具要求
+兩個非空白字串，並以設定的表名逐字比對。缺少參數、參數無效或表名未核准時，
+服務在開啟 CAS session 前回 MCP tool error。只傳 `keyword` 的呼叫須改為同時
+傳入 `table_name`。表名查詢限於啟動時指定的單一 `caslib`。
+
+搜尋沿用 `CASTableProbe` 的不分大小寫字面比對。成功回應包含 `caslib`、`table_name`、
 `columns` 和 `matched_rows`。`columns` 是同次讀表取得的完整欄名陣列，欄名為
 唯一字串並依來源順序列出。每筆命中列的鍵集合與 `columns` 一致，列依原順序回傳，
 日期時間轉為 ISO 8601，缺值為 `null`。零筆命中時仍提供表來源和 `columns`，
 `matched_rows` 為空陣列。比對完整回應鍵集合的呼叫端須將 `columns` 納入契約。
 
-`read_cas_table()` 在單一 CAS session 做一次邏輯讀取，回傳
+`read_cas_table()` 固定讀取 `--table-name` 設定的表，在單一 CAS session 做一次邏輯讀取，回傳
 `caslib`、`table_name`、`columns` 和 `rows`。所有列依來源順序回傳，
 欄位限實際觀察到的 `event`、`vendor`、`event_type`、`rental_start`、
 `rental_end`、`row_id`、`source_month`，零筆仍保留欄位證據。完整讀表工具接受零參數。
 Handler 使用非空文字欄位、唯一列 ID，以及同屬 `source_month` 的 `YYYY-MM-DD` 起訖日作答。
+
+搜尋與全讀共用 HTTP 服務的一個 CAS 工作執行緒。每次操作會在同一執行緒開啟、
+查詢並關閉自己的 CAS session。即使呼叫端逾時，已開始的操作仍會完成清理，
+下一筆操作才會開啟自己的 session。
 
 從 `poc/viya-cron/` 開啟 Windows PowerShell。將 `CAS_INPUT_ROOT` 和
 `CAS_CONFIG_FILE` 設成絕對路徑。沿用 [CAS 設定範例](config/.env.example)，CA 路徑
@@ -812,8 +821,38 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
   --caslib '<核准 caslib>' --table-name '<核准表名>' --search-column '<搜尋欄位>'
 ```
 
-查多個欄位時重複指定 `--search-column`。將以下 MCP 設定合併進 Windows 同機的
-`opencode.json`。若更換啟動埠，同步更新 URL。
+`--table-name` 指定全表讀取的固定表，也核准該表供具名搜尋。每多核准一張搜尋表，
+就在上述命令加一個 `--approved-table-name '<另一張核准表名>'`。所有核准表須具備
+同一組搜尋欄位。查多個欄位時重複指定 `--search-column`。
+
+以下合成範例假設服務的 `caslib` 設為 `approved`、已核准表 `TAIPEI_ARENA_202601_V2`，
+且搜尋欄位為 `event`。同步 MCP 呼叫和 Q1 替身可共用這份請求與回應。
+
+```json
+{"keyword":"2026Energy演唱會","table_name":"TAIPEI_ARENA_202601_V2"}
+```
+
+成功的 `structuredContent`
+
+```json
+{
+  "caslib": "approved",
+  "table_name": "TAIPEI_ARENA_202601_V2",
+  "columns": ["event", "vendor", "event_type", "rental_start", "rental_end", "row_id"],
+  "matched_rows": [
+    {
+      "event": "2026Energy演唱會",
+      "vendor": "Example Music",
+      "event_type": "Concert",
+      "rental_start": "2026-01-05",
+      "rental_end": "2026-01-11",
+      "row_id": "event-001"
+    }
+  ]
+}
+```
+
+將以下 MCP 設定合併進 Windows 同機的 `opencode.json`。若更換啟動埠，同步更新 URL。
 
 ```json
 {
@@ -855,3 +894,22 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
 | `Goal` | 每次成功查詢都能取得同次讀表的欄名，涵蓋零筆。 |
 | `Non-Goal` | 業務答案判定及通用 CAS 查詢。 |
 | `TestCase` | 經 loopback MCP 驗證綱要、命中及零筆的欄名、每次單讀、Bearer 授權與 CAS session 清理。執行完整離線回歸。 |
+
+### 具名 CAS 搜尋的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 單一 `caslib` 的具名核准表搜尋、搜尋參數必填、同步 Probe 接線、loopback 驗收與操作文件。 |
+| `Out-Of-Scope` | 跨 `caslib` 選表、具名全表讀取、CAS 寫入、Q1 async 接線、OpenCode 產文、FastAPI `answer_state`、真實 CAS 驗收與部署。 |
+| `ReadOnly` | CAS 設定、連線與 Gateway、`Adapter`、`Searcher`、`CASTableProbe`、作答規則、HTTP 契約、`pyproject.toml`、`uv.lock`。 |
+| `Written` | 無新增 Git 追蹤檔。 |
+| `Deleted` | 無。 |
+| `Modify` | `src/viya_cron/windows_llm/presentation/mcp_server.py`、`src/viya_cron/windows_llm/mcp_table_probe.py`、`tests/test_mcp_server.py`、`tests/test_mcp_answer_pipeline.py`、`README.md`。 |
+| `Goal` | 呼叫端以關鍵字查詢明示的核准表，取得完整命中列與實際來源。 |
+| `Non-Goal` | 表探索、通用 CAS 查詢及業務答案判定。 |
+| `TestCase` | 同一 loopback Server 驗證兩表、具名零筆、同步 Probe 請求及來源、省略表名時零 CAS session。另驗證無效及未核准表的拒絕、固定表全讀、搜尋逾時後全讀須等前一個 CAS session 關閉，以及完整鎖定離線回歸。 |
+
+```sh
+uv lock --offline --check
+PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
+```
