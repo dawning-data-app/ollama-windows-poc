@@ -118,15 +118,15 @@ app = bootstrap_app(
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
-| `In-Scope` | 同步 HTTP Client、獨立 Config、注入 HTTPX Client、Q1 本機往返與實際請求 Headers 驗證。 |
-| `Out-Of-Scope` | 跨主機 HTTPS、部署端 Header allowlist、真實 Q1 processor、CAS 回寫與 SAS Viya 排程。 |
+| `In-Scope` | 同步 HTTP Client、獨立 Config、注入 HTTPX Client、解析作答狀態、Q1 本機往返與實際請求 Headers 驗證。 |
+| `Out-Of-Scope` | FastAPI 回應欄位接線、跨主機 HTTPS、部署端 Header allowlist、真實 Q1 processor、CAS 回寫與 SAS Viya 排程。 |
 | `ReadOnly` | Windows FastAPI 與 HTTP 契約、固定題庫、Writer、CAS 整合、`pyproject.toml`、`uv.lock`。 |
 | `Written` | `src/viya_cron/viya_job/config.py`、`src/viya_cron/viya_job/windows_llm_client.py`、`tests/test_viya_job_windows_llm_client.py`。 |
 | `Deleted` | 無。 |
 | `Modify` | `README.md`，補上本機設定、呼叫範例及驗收命令。 |
-| `Goal` | 本機送出一次 Q1 請求，取得原題號與繁中結論。 |
+| `Goal` | 本機送出一次 Q1 請求，取得原題號、繁中結論與作答狀態。 |
 | `Non-Goal` | 批次問答、背景作答、通用 HTTP Client。 |
-| `TestCase` | Loopback 成功與實際 Headers、401 零分派、422、500、傳輸與回應錯誤、Config 驗證、離線回歸。 |
+| `TestCase` | Loopback 成功與實際 Headers、401 零分派、422、500、作答狀態解析、傳輸與回應錯誤、Config 驗證、離線回歸。 |
 
 呼叫端先建立並管理同步 `httpx.Client`，再將它與 Config 傳入
 `WindowsLLMClient`。以下範例使用本機 FastAPI 的位址與對應的入站 token。
@@ -153,8 +153,14 @@ with httpx.Client(trust_env=False) as http_client:
 allowlist 留待部署驗證。HTTP 錯誤透過 `WindowsLLMClientError.status_code`
 提供原狀態碼。由呼叫端管理注入的 transport、代理和連線生命週期。
 
-在 `poc/viya-cron/` 執行以下命令。測試自行啟動本機 FastAPI 並注入 Q1
-processor 替身。
+`WindowsLLMAnswer.answer_state` 為必填的 Viya 端 `AnswerState`。
+成功回應需包含 `answer_state`，值為 `Answered`、`NoMatch`、
+`Indeterminate` 或 `Failed`。欄位缺漏、為 `null` 或不在此清單時，
+Client 會回報 `WindowsLLMClientError`。FastAPI 成功回應的欄位接線由
+Windows LLM 端後續補上。
+
+在 `poc/viya-cron/` 執行以下命令。測試自行啟動本機 FastAPI，注入 Q1
+processor 替身，並在測試中提供新的成功回應欄位。
 
 ```sh
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v

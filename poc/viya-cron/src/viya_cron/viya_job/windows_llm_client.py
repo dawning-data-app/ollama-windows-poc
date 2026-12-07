@@ -1,16 +1,27 @@
 """Send one Viya question to the Windows LLM HTTP endpoint."""
 
 from dataclasses import dataclass
+from enum import Enum
 
 import httpx
 
 from .config import WindowsLLMClientConfig
 
 
+class AnswerState(str, Enum):
+    ANSWERED = "Answered"
+    NO_MATCH = "NoMatch"
+    INDETERMINATE = "Indeterminate"
+    FAILED = "Failed"
+
+    __str__ = str.__str__
+
+
 @dataclass(frozen=True)
 class WindowsLLMAnswer:
     question_id: str
     conclusion: str
+    answer_state: AnswerState
 
 
 class WindowsLLMClientError(Exception):
@@ -61,4 +72,8 @@ class WindowsLLMClient:
         conclusion = payload.get("conclusion")
         if not isinstance(conclusion, str) or not conclusion.strip():
             raise WindowsLLMClientError(invalid_answer)
-        return WindowsLLMAnswer(question_id, conclusion)
+        try:
+            answer_state = AnswerState(payload.get("answer_state"))
+        except ValueError:
+            raise WindowsLLMClientError(invalid_answer) from None
+        return WindowsLLMAnswer(question_id, conclusion, answer_state)

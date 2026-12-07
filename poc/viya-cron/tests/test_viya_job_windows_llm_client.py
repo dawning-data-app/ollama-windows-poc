@@ -1,6 +1,7 @@
 """Verify the Viya caller against the Windows LLM API and transport failures."""
 
 import asyncio
+import json
 import socket
 import unittest
 from collections.abc import Callable
@@ -9,9 +10,11 @@ from unittest.mock import Mock
 import httpx
 import uvicorn
 from fastapi import Request
+from fastapi.responses import JSONResponse
 
 from viya_cron.viya_job.config import WindowsLLMClientConfig
 from viya_cron.viya_job.windows_llm_client import (
+    AnswerState,
     WindowsLLMAnswer,
     WindowsLLMClient,
     WindowsLLMClientError,
@@ -29,6 +32,7 @@ from viya_cron.windows_llm.presentation.http_api import (
 _TOKEN = "synthetic-windows-api-token"
 _CONCLUSION = " 這是一則本機驗證的繁體中文結論。 "
 _ORIGIN = "http://127.0.0.1:8765"
+_ANSWER = {"question_id": "Q1", "conclusion": _CONCLUSION, "answer_state": "Answered"}
 
 
 class WindowsLLMClientConfigTests(unittest.TestCase):
@@ -75,13 +79,13 @@ class WindowsLLMClientTransportTests(unittest.TestCase):
     def test_injected_http_client_stays_open_and_uses_the_config_timeout(self) -> None:
         def respond(request: httpx.Request) -> httpx.Response:
             self.assertEqual(request.extensions["timeout"], httpx.Timeout(2.5).as_dict())
-            return httpx.Response(200, json={"question_id": "Q1", "conclusion": _CONCLUSION})
+            return httpx.Response(200, json=_ANSWER)
 
         transport_handler = Mock(side_effect=respond)
         client = self.make_client(transport_handler)
 
-        self.assertEqual(client.answer("Q1"), WindowsLLMAnswer("Q1", _CONCLUSION))
-        self.assertEqual(client.answer("Q1"), WindowsLLMAnswer("Q1", _CONCLUSION))
+        self.assertEqual(client.answer("Q1"), WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
+        self.assertEqual(client.answer("Q1"), WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
         self.assertEqual(transport_handler.call_count, 2)
         self.assertFalse(self.http_client.is_closed)
 
@@ -118,15 +122,46 @@ class WindowsLLMClientTransportTests(unittest.TestCase):
         for response in (
             httpx.Response(200, content=b"invalid json"),
             httpx.Response(200, json=[]),
-            httpx.Response(200, json={"question_id": "Q2", "conclusion": _CONCLUSION}),
-            httpx.Response(200, json={"question_id": "Q1", "conclusion": " "}),
-            httpx.Response(200, json={"question_id": "Q1"}),
+            httpx.Response(200, json={**_ANSWER, "question_id": "Q2"}),
+            httpx.Response(200, json={**_ANSWER, "conclusion": " "}),
+            httpx.Response(200, json={"question_id": "Q1", "answer_state": "Answered"}),
         ):
             with self.subTest(response=response.content):
                 client = self.make_client(lambda _: response)
 
                 with self.assertRaisesRegex(WindowsLLMClientError, "invalid answer"):
                     client.answer("Q1")
+
+    def test_parses_each_answer_state(self) -> None:
+        for raw_state, expected_state in (
+            ("Answered", AnswerState.ANSWERED),
+            ("NoMatch", AnswerState.NO_MATCH),
+            ("Indeterminate", AnswerState.INDETERMINATE),
+            ("Failed", AnswerState.FAILED),
+        ):
+            with self.subTest(answer_state=raw_state):
+                response = httpx.Response(200, json={**_ANSWER, "answer_state": raw_state})
+                client = self.make_client(lambda _: response)
+
+                self.assertIs(client.answer("Q1").answer_state, expected_state)
+
+    def test_rejects_missing_or_invalid_answer_state(self) -> None:
+        for state_fields in (
+            {},
+            {"answer_state": None},
+            {"answer_state": "Unknown"},
+            {"answer_state": "answered"},
+            {"answer_state": 1},
+        ):
+            with self.subTest(state_fields=state_fields):
+                response = httpx.Response(
+                    200, json={"question_id": "Q1", "conclusion": _CONCLUSION, **state_fields},
+                )
+                client = self.make_client(lambda _: response)
+
+                with self.assertRaisesRegex(WindowsLLMClientError, "invalid answer") as error:
+                    client.answer("Q1")
+                self.assertIsNone(error.exception.status_code)
 
 
 class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
@@ -144,7 +179,15 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
         @app.middleware("http")
         async def capture_request(request: Request, call_next):
             received.append((request.method, request.url.path, request.headers, await request.json()))
-            return await call_next(request)
+            response = await call_next(request)
+            if response.status_code != 200:
+                return response
+
+            # Supply the planned success field in the test until FastAPI emits it.
+            body = b"".join([chunk async for chunk in response.body_iterator])
+            payload = json.loads(body)
+            payload.setdefault("answer_state", "Answered")
+            return JSONResponse(payload)
 
         listener = self.enterContext(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
         listener.bind(("127.0.0.1", 0))
@@ -185,7 +228,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             processor.run.assert_not_called()
 
             answer = await asyncio.to_thread(client.answer, "Q1")
-            self.assertEqual(answer, WindowsLLMAnswer("Q1", _CONCLUSION))
+            self.assertEqual(answer, WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
             processor.run.assert_called_once_with("Q1")
 
             app.dependency_overrides.clear()
