@@ -1,10 +1,13 @@
-"""Verify the named-table MCP contract through loopback Streamable HTTP."""
+"""Verify CAS MCP server assembly, entry points, and the loopback contract."""
 
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
+import os
 from pathlib import Path
 import socket
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -19,7 +22,9 @@ import uvicorn
 from viya_cron.integration.config.models import Config
 from viya_cron.integration.connection.factory import Factory
 from viya_cron.windows_llm.presentation import mcp_server
-from viya_cron.windows_llm.presentation.mcp_server import create_server
+from viya_cron.windows_llm.presentation.mcp_server import cli, create_server
+from viya_cron.windows_llm.presentation.mcp_server.dependencies.config import MCPServerConfig
+from viya_cron.windows_llm.presentation.mcp_server.dependencies.container import build_container
 
 
 _TOOL = "search_cas_table"
@@ -268,8 +273,8 @@ class MCPServerCLITests(unittest.TestCase):
                 "--caslib", "approved", "--table-name", "events", "--search-column", "name",
             ]
             with (
-                patch.object(mcp_server, "_read_password", return_value="synthetic-password"),
-                patch.object(mcp_server, "create_server") as factory,
+                patch.object(cli, "_read_password", return_value="synthetic-password"),
+                patch.object(cli, "create_server") as factory,
             ):
                 for tables in ((), ("events_jan", "events_feb")):
                     with self.subTest(tables=tables):
@@ -279,9 +284,112 @@ class MCPServerCLITests(unittest.TestCase):
                         self.assertEqual(factory.call_args.kwargs["approved_table_names"], tables)
                         factory.return_value.run.assert_called_with(transport="streamable-http")
 
+    def test_runs_as_a_module_with_the_original_cli_usage(self) -> None:
+        project_root = Path(__file__).resolve().parents[1]
+        env = os.environ | {"PYTHONPATH": str(project_root / "src")}
+        command = [sys.executable, "-m", "viya_cron.windows_llm.presentation.mcp_server"]
+
+        help_result = subprocess.run(
+            [*command, "--help"], cwd=project_root, env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("usage: mcp_server.py ", help_result.stdout)
+        self.assertIn("Serve approved CAS tables through a local, read-only MCP service.", help_result.stdout)
+        self.assertIn("--approved-table-name", help_result.stdout)
+
+        missing_args = subprocess.run(
+            command, cwd=project_root, env=env, capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(missing_args.returncode, 2, missing_args.stderr)
+        self.assertIn("usage: mcp_server.py ", missing_args.stderr)
+        self.assertIn(
+            "mcp_server.py: error: the following arguments are required: "
+            "--input-root, --config, --port, --caslib, --table-name, --search-column",
+            missing_args.stderr,
+        )
+
     def test_rejects_blank_additional_table_at_startup(self) -> None:
+        provider = Mock()
         with self.assertRaisesRegex(ValueError, "Approved CAS table names"):
             create_server(
-                Mock(), caslib="approved", table_name="events", search_columns=("name",),
+                provider, caslib="approved", table_name="events", search_columns=("name",),
                 token=_TOKEN, port=8766, approved_table_names=("events_jan", " \t"),
             )
+        provider.connect.assert_not_called()
+
+
+class MCPServerConfigTests(unittest.TestCase):
+    def test_preserves_exact_table_names_and_implicitly_approves_the_fixed_table(self) -> None:
+        config = MCPServerConfig(
+            caslib="approved",
+            table_name="Events",
+            search_columns=("name",),
+            token=_TOKEN,
+            port=8766,
+            approved_table_names=(" Events ", "events", "Events"),
+        )
+
+        self.assertEqual(config.approved_tables, frozenset({"Events", " Events ", "events"}))
+        self.assertNotIn("EVENTS", config.approved_tables)
+        self.assertNotIn(_TOKEN, repr(config))
+
+    def test_preserves_validation_errors_and_their_order(self) -> None:
+        settings = {
+            "caslib": " ",
+            "table_name": "events",
+            "search_columns": (),
+            "token": "invalid token",
+            "port": 0,
+            "approved_table_names": (" ",),
+        }
+        cases = (
+            (ValueError, "Port must be between 1 and 65535.", {"port": 8766}),
+            (
+                ValueError,
+                "CAS library, table and search column names must contain nonblank characters.",
+                {"caslib": "approved"},
+            ),
+            (
+                ValueError,
+                "Approved CAS table names must contain nonblank characters.",
+                {"approved_table_names": ()},
+            ),
+            (ValueError, "at least one search column is required", {"search_columns": "name"}),
+            (TypeError, "columns must be a sequence of column names", {"search_columns": ("name",)}),
+            (
+                ValueError,
+                "VIYA_CAS_MCP_TOKEN must contain a nonblank ASCII Bearer token without whitespace.",
+                {},
+            ),
+        )
+        for error_type, message, correction in cases:
+            with self.subTest(message=message):
+                with self.assertRaises(error_type) as error:
+                    MCPServerConfig(**settings)
+                self.assertEqual(str(error.exception), message)
+                settings.update(correction)
+
+
+class MCPServerContainerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_builds_search_and_authentication_without_opening_a_session(self) -> None:
+        config = MCPServerConfig(
+            caslib="approved", table_name="events", search_columns=("name",), token=_TOKEN, port=8766,
+        )
+        provider = Mock()
+        container = build_container(config, provider)
+
+        self.assertIs(container.config, config)
+        self.assertIs(container.provider, provider)
+        provider.connect.assert_not_called()
+
+        rows = DataFrame({"name": ["alpha", "other"], "description": ["other", "alpha"]})
+        matches = container.searcher.search(rows, "alpha")
+        self.assertEqual(matches["name"].tolist(), ["alpha"])
+
+        access_token = await container.token_verifier.verify_token(_TOKEN)
+        self.assertIsNotNone(access_token)
+        self.assertEqual(access_token.client_id, "viya-cron-mcp")
+        self.assertEqual(access_token.scopes, ["viya-cas:read"])
+        self.assertIsNone(await container.token_verifier.verify_token("wrong-token"))
+        self.assertEqual(str(container.auth.issuer_url), "http://127.0.0.1:8766/")
+        self.assertEqual(container.auth.required_scopes, access_token.scopes)
