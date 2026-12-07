@@ -482,6 +482,22 @@ PR #40 於 2026-12-07 15:30:36（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #41 於 2026-12-07 16:26:40（UTC+8）合併至 `main` 並關閉，合併提交為 `ce4a41f`，驗收 tag 為 `viya-cron-job-cas-publish-v0.1.0`。 [PR #41](https://github.com/dawning-data-app/ollama-windows-poc/pull/41) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-job-cas-publish-v0.1.0)
 
+## SAS Viya Cron Q2–Q6 CAS 月表具名唯讀
+
+唯讀 MCP 以 `MCPServerConfig.caslib` 與 CAS 帳號權限限定資料範圍。`read_cas_table(table_name)` 回傳原始欄名與資料列，`cas_table_exists(table_name)` 回傳存在性。兩個工具均使用 Server 設定的資料館。移除了固定全讀表、搜尋表清單、搜尋欄位設定及 `search_cas_table`。Q2–Q6 在作答端依題意決定月份、表名、租用欄位與覆蓋，答案保留實際表名及當次讀取列序。 [MCP 操作說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| MCP 工具與資料館邊界 | 通過。Loopback 核對兩個具名工具、完整原始欄列、空表欄位、表存在性、Bearer 驗證及 CAS session 清理。請求帶入其他 `caslib` 或欄位選擇時，在開啟 CAS session 前拒絕。 [MCP 服務測試](../poc/viya-cron/tests/test_mcp_server.py) |
+| Q2–Q6 月表作答 | 合成資料通過。Q2 核對 7、8 月各讀一次及合計 10 天。Q3 核對 1–10 月共 56 筆，10 月最多、共 8 筆。Q4 核對 8/9 和 8/10 各兩筆重疊。Q5 核對兩段共 11 天無租用紀錄。Q6 於 11 月缺表時全讀零張表，回報租用紀錄及可租性未知。有 11 月來源時只全讀該月。 [月表往返測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| Q1 相容性 | 既有同步 Python 與 Windows LLM 非同步 HTTP 呼叫仍依賴已移除的 `search_cas_table`。本機往返確認兩條路徑均回報 `Indeterminate / query_failed`，CAS session 開啟次數為零。Q1 遷移由獨立 topic 處理。 [同步測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) · [HTTP 往返測試](../poc/viya-cron/tests/test_viya_job_windows_llm_client.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `0e8fca8` 通過 237 項完整離線測試。合併提交 `c16d73d` 通過 `uv lock --offline --check`、31 項 MCP 定向測試及 244 項完整離線測試。 |
+| Codex Code Review | 已完成對 PR 最終提交 `0e8fca8` 的審查，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/43#issuecomment-7477471995) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12`、本機 MCP loopback 與 CAS 替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。正式 SAS Viya 的月表可見性、帳號讀取權限、實體欄名與日期型別仍待唯讀驗收。
+
+PR #43 於 2026-12-07 17:24:46（UTC+8）合併至 `main` 並關閉，合併提交為 `c16d73d`，驗收 tag 為 `viya-cron-q2-q6-mcp-answer-v0.2.0`。 [PR #43](https://github.com/dawning-data-app/ollama-windows-poc/pull/43) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q2-q6-mcp-answer-v0.2.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
