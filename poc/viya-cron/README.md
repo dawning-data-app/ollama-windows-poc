@@ -788,6 +788,10 @@ Windows 同機的 OpenCode 透過無狀態 Streamable HTTP 呼叫
 `rental_end`、`row_id`、`source_month`，零筆仍保留欄位證據。完整讀表工具接受零參數。
 Handler 使用非空文字欄位、唯一列 ID，以及同屬 `source_month` 的 `YYYY-MM-DD` 起訖日作答。
 
+搜尋與全讀共用 HTTP 服務的一個 CAS 工作執行緒。每次操作會在同一執行緒開啟、
+查詢並關閉自己的 CAS session。即使呼叫端逾時，已開始的操作仍會完成清理，
+下一筆操作才會開啟自己的 session。
+
 從 `poc/viya-cron/` 開啟 Windows PowerShell。將 `CAS_INPUT_ROOT` 和
 `CAS_CONFIG_FILE` 設成絕對路徑。沿用 [CAS 設定範例](config/.env.example)，CA 路徑
 相對於輸入根目錄。把專用 Bearer token 注入服務及 OpenCode 的執行環境變數
@@ -887,7 +891,7 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
 | `Modify` | `src/viya_cron/windows_llm/presentation/mcp_server.py`、`src/viya_cron/windows_llm/mcp_table_probe.py`、`tests/test_mcp_server.py`、`tests/test_mcp_answer_pipeline.py`、`README.md`。 |
 | `Goal` | 呼叫端以關鍵字查詢明示的核准表，取得完整命中列與實際來源。 |
 | `Non-Goal` | 表探索、通用 CAS 查詢及業務答案判定。 |
-| `TestCase` | 同一 loopback Server 驗證兩表、具名零筆、同步 Probe 請求及來源、省略表名時零 CAS session。另驗證無效及未核准表的拒絕、固定表全讀與完整鎖定離線回歸。 |
+| `TestCase` | 同一 loopback Server 驗證兩表、具名零筆、同步 Probe 請求及來源、省略表名時零 CAS session。另驗證無效及未核准表的拒絕、固定表全讀、搜尋逾時後全讀須等前一個 CAS session 關閉，以及完整鎖定離線回歸。 |
 
 ```sh
 uv lock --offline --check

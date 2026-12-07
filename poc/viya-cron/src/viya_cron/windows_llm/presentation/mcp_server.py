@@ -2,6 +2,10 @@
 
 import argparse
 import asyncio
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
+from functools import partial
 import getpass
 from hmac import compare_digest
 import json
@@ -16,6 +20,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pandas import DataFrame
+from starlette.applications import Starlette
 from swat import CAS
 
 from viya_cron.integration.config.loader import Loader
@@ -65,6 +70,33 @@ def _records(frame: DataFrame) -> list[dict[str, object]]:
 
 
 class _CasMCP(FastMCP):
+    _cas_executor: ThreadPoolExecutor | None = None
+
+    def streamable_http_app(self) -> Starlette:
+        app = super().streamable_http_app()
+        mcp_lifespan = app.router.lifespan_context
+
+        @asynccontextmanager
+        async def lifespan(app: Starlette) -> AsyncIterator[None]:
+            # The transport lifespan is shared by all stateless MCP requests.
+            executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="viya-cas")
+            self._cas_executor = executor
+            try:
+                async with mcp_lifespan(app):
+                    yield
+            finally:
+                self._cas_executor = None
+                await asyncio.to_thread(executor.shutdown, cancel_futures=True)
+
+        app.router.lifespan_context = lifespan
+        return app
+
+    async def run_cas[T](self, operation: Callable[[], T]) -> T:
+        executor = self._cas_executor
+        if executor is None:
+            raise RuntimeError("CAS executor requires the HTTP app lifespan.")
+        return await asyncio.get_running_loop().run_in_executor(executor, operation)
+
     async def call_tool(self, name: str, arguments: dict[str, object]):
         # Check raw arguments before FastMCP can coerce or discard fields.
         if name == _SEARCH_TOOL:
@@ -148,7 +180,7 @@ def create_server(
         if table_name not in approved_tables:
             raise ToolError("CAS table is not approved for search.")
         try:
-            return await asyncio.to_thread(search_in_cas, keyword, table_name)
+            return await server.run_cas(partial(search_in_cas, keyword, table_name))
         except Exception:
             raise ToolError("CAS table lookup failed.") from None
 
@@ -156,7 +188,7 @@ def create_server(
     async def read_cas_table() -> _ReadResult:
         """Read all rows and available rental columns from the configured CAS table."""
         try:
-            return await asyncio.to_thread(read_in_cas)
+            return await server.run_cas(read_in_cas)
         except Exception:
             raise ToolError("CAS table read failed.") from None
 

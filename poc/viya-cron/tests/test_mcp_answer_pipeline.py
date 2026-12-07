@@ -4,7 +4,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 import socket
-from threading import Event
+from threading import Event, Thread, current_thread
 from types import SimpleNamespace
 from typing import TypedDict
 import unittest
@@ -74,6 +74,8 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.frame = DataFrame([_ROW])
         self.alternate_row = dict(_ROW, vendor="Alternate Music", row_id="event-alt", note="alternate table")
         self.sessions = []
+        self.session_activity: list[tuple[int, str, Thread]] = []
+        self.second_session_opened = Event()
         self.requests = []
         self.read_error = False
         self.fetch_started = Event()
@@ -92,8 +94,18 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
 
     def _new_session(self, *args, **kwargs) -> Mock:
         session = Mock(spec=["retrieve", "close"])
-        session.retrieve.side_effect = self._retrieve
         self.sessions.append(session)
+        session_number = len(self.sessions)
+
+        def record_retrieve(action: str, **options: object) -> object:
+            self.session_activity.append((session_number, action, current_thread()))
+            return self._retrieve(action, **options)
+
+        session.retrieve.side_effect = record_retrieve
+        session.close.side_effect = lambda: self.session_activity.append((session_number, "close", current_thread()))
+        self.session_activity.append((session_number, "open", current_thread()))
+        if session_number == 2:
+            self.second_session_opened.set()
         return session
 
     def _retrieve(self, action: str, **options: object) -> object:
@@ -450,19 +462,56 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
             response["matched_rows"] = [{key: value for key, value in _ROW.items() if key != "event"}]
             self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
 
-    async def test_timeout_returns_and_session_closes_after_cas_read_finishes(self) -> None:
+    async def test_full_read_waits_for_timed_out_search_to_close_its_session(self) -> None:
         self.release_fetch.clear()
         async with self._serve(self._production_server) as url:
             try:
-                program = asyncio.to_thread(self._pipeline(url, timeout=0.3).run, "Q1")
-                self.assertEqual(await asyncio.wait_for(program, timeout=2), AnswerResult(
+                search = asyncio.to_thread(self._pipeline(url, timeout=0.3).run, "Q1")
+                self.assertEqual(await asyncio.wait_for(search, timeout=2), AnswerResult(
                     "Q1", AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED,
                 ))
                 self.assertTrue(self.fetch_started.is_set())
                 self.sessions[0].close.assert_not_called()
+
+                probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved", table_name="events")
+                async with asyncio.TaskGroup() as pending:
+                    full_read = pending.create_task(asyncio.to_thread(
+                        probe.read_table, caslib="approved", table_name="events",
+                    ))
+                    try:
+                        async with asyncio.timeout(2):
+                            while not any(
+                                request["method"] == "tools/call"
+                                and request["params"]["name"] == "read_cas_table"
+                                for request in self.requests
+                            ):
+                                await asyncio.sleep(0.01)
+                        self.assertFalse(
+                            await asyncio.to_thread(self.second_session_opened.wait, 0.25),
+                            "The full read opened a CAS session before the timed-out search closed.",
+                        )
+                        self.sessions[0].close.assert_not_called()
+                    finally:
+                        self.release_fetch.set()
+
+                full = full_read.result()
+                self.assertEqual((full.caslib, full.table_name), ("approved", "events"))
+                self.assertEqual(full.rows.to_dict("records"), [_ROW])
             finally:
                 self.release_fetch.set()
-            async with asyncio.timeout(5):
-                while not self.sessions[0].close.called:
-                    await asyncio.sleep(0.01)
-        self._assert_reads(1)
+
+        calls = [request["params"] for request in self.requests if request["method"] == "tools/call"]
+        self.assertEqual(calls, [
+            {"name": "search_cas_table", "arguments": {"keyword": _EVENT, "table_name": "events"}},
+            {"name": "read_cas_table", "arguments": {}},
+        ])
+        self.assertEqual(
+            [(number, action) for number, action, _ in self.session_activity],
+            [(number, action) for number in (1, 2)
+             for action in ("open", "table.fetch", "session.endsession", "close")],
+        )
+        workers = {thread for _, _, thread in self.session_activity}
+        self.assertEqual(len(workers), 1)
+        worker = workers.pop()
+        self.assertIsNot(worker, current_thread())
+        self.assertFalse(worker.is_alive(), "HTTP shutdown did not stop the CAS worker.")
