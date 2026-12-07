@@ -498,6 +498,21 @@ PR #41 於 2026-12-07 16:26:40（UTC+8）合併至 `main` 並關閉，合併提�
 
 PR #43 於 2026-12-07 17:24:46（UTC+8）合併至 `main` 並關閉，合併提交為 `c16d73d`，驗收 tag 為 `viya-cron-q2-q6-mcp-answer-v0.2.0`。 [PR #43](https://github.com/dawning-data-app/ollama-windows-poc/pull/43) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q2-q6-mcp-answer-v0.2.0)
 
+## SAS Viya Cron 具名唯讀 CAS MCP 省略 caslib
+
+PR #42 以 #43 的具名工具為基底。`read_cas_table(table_name)` 成功回應只含 `table_name`、`columns`、`rows`，`cas_table_exists(table_name)` 成功回應只含 `table_name`、`exists`。Server 依啟動設定讀取固定 `caslib`，消費端依表名核對回應並使用本機設定記錄查詢來源。MCP Server 與消費端配對更新。 [MCP 操作說明](../poc/viya-cron/README.md#windows-唯讀-cas-mcp-server)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| MCP 成功回應與固定查詢範圍 | 通過。正式 MCP SDK 經本機 loopback 核對兩個工具的輸出 schema、結構化回應及文字 JSON。全表讀取涵蓋有資料與零筆，存在性涵蓋找到與找不到。CAS 替身核對查詢使用固定資料館，非法引數在開啟 CAS session 前拒絕。 [MCP 服務測試](../poc/viya-cron/tests/test_mcp_server.py) |
+| 消費端與 Q2–Q6 月表 | 通過。覆蓋具名回應表名不符時拒絕、保留本機 `caslib` 檢查，以及 Q2–Q6 依需求讀取月表的回歸。 [月表往返測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `3d19502` 與合併提交 `80a7393` 均通過 `uv lock --offline --check` 和 245 項完整離線測試。 |
+| Codex Code Review | 已完成對 PR 最終提交 `3d19502` 的審查，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/42#issuecomment-7478451611) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12`、本機 MCP loopback 及 CAS 替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。合併前的真實 CAS 與本機 OpenCode 實測使用舊版搜尋工具。新版具名工具的真實 CAS 往返、Q1 遷移和 OpenCode 產文調整留待後續驗收。
+
+PR #42 於 2026-12-07 18:02:52（UTC+8）合併至 `main` 並關閉，合併提交為 `80a7393`，驗收 tag 為 `viya-cron-cas-mcp-omit-caslib-v0.1.0`。 [PR #42](https://github.com/dawning-data-app/ollama-windows-poc/pull/42) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-omit-caslib-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |

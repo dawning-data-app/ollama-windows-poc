@@ -90,3 +90,5 @@ PR #40 已將唯讀 CAS MCP Server 套件化並合併至 `main`。服務設定�
 PR #41 已將六題 Viya Job 的合法結果接到 CAS 批次發布流程並合併至 `main`。本機替身驗收確認獨立 session 能讀回整批，也確認第 5 筆寫入失敗時下游查無部分結果。合併提交 `ce4a41f` 通過鎖檔檢查與 238 項完整離線回歸，標記為 `viya-cron-job-cas-publish-v0.1.0`。實機驗收待 CAS 管理者指定核准的 caslib 與專用表名。 [Viya Job 批次發布驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-viya-job-批次結果發布至-cas) · [PR #41](https://github.com/dawning-data-app/ollama-windows-poc/pull/41)
 
 PR #43 已將 Q2–Q6 的 CAS 月表作答合併至 `main`。MCP 在單一設定資料館提供具名全表讀取及存在性查詢，作答端依題意選月表和租用欄位。合併提交 `c16d73d` 通過鎖檔檢查、31 項 MCP 定向測試及 244 項完整離線回歸，標記為 `viya-cron-q2-q6-mcp-answer-v0.2.0`。舊 Q1 同步 Python 與非同步 HTTP 呼叫依賴已移除的搜尋工具，遷移由後續 topic 處理。 [Q2–Q6 月表驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q2q6-cas-月表具名唯讀) · [PR #43](https://github.com/dawning-data-app/ollama-windows-poc/pull/43)
+
+PR #42 已將具名唯讀 CAS MCP 成功回應移除 `caslib` 的變更合併至 `main`。全表讀取和存在性查詢依表名核對回應，Server 使用啟動設定的資料館。合併提交 `80a7393` 通過鎖檔檢查及 245 項完整離線回歸，標記為 `viya-cron-cas-mcp-omit-caslib-v0.1.0`。 [回應契約驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-具名唯讀-cas-mcp-省略-caslib) · [PR #42](https://github.com/dawning-data-app/ollama-windows-poc/pull/42)
