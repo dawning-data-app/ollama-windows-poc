@@ -2,7 +2,7 @@
 
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.windows_llm.agent import Agent, AgentContext
-from viya_cron.windows_llm.answer_pipeline import AnswerSource, QuestionId
+from viya_cron.windows_llm.answer_pipeline import QuestionId, TableAnswerSource
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe, MCPTableQueryError
 from viya_cron.windows_llm.question_processor import QuestionAnswer
 from viya_cron.windows_llm.questions.q1.handler import evaluate_q1, q1_query_failed
@@ -23,7 +23,7 @@ class Q1AnswerService:
         except MCPTableQueryError:
             result = q1_query_failed()
         else:
-            source = AnswerSource(caslib=None, table_name=lookup.table_name)
+            source = TableAnswerSource(lookup.table_name)
             result = evaluate_q1(lookup.rows, source=source)
         conclusion = await self._agent.generate(result, AgentContext(_QUESTION.text))
         return QuestionAnswer(result=result, conclusion=conclusion)

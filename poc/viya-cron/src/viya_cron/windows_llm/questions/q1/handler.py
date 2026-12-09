@@ -1,5 +1,6 @@
 """Answer Q1 from one approved CAS table."""
 
+from dataclasses import replace
 from datetime import date
 
 from pandas import DataFrame
@@ -12,6 +13,7 @@ from viya_cron.windows_llm.answer_pipeline import (
     QuestionHandler,
     QuestionId,
     RentalAnswer,
+    TableAnswerSource,
 )
 from viya_cron.windows_llm.table_probe import TableProbe
 
@@ -52,7 +54,7 @@ def q1_query_failed() -> AnswerResult:
     )
 
 
-def evaluate_q1(rows: DataFrame, *, source: AnswerSource) -> AnswerResult:
+def evaluate_q1(rows: DataFrame, *, source: AnswerSource | TableAnswerSource) -> AnswerResult:
     question_id = QuestionId.Q1.value
     if not set(_COLUMNS).issubset(rows.columns):
         return AnswerResult(
@@ -118,5 +120,5 @@ def evaluate_q1(rows: DataFrame, *, source: AnswerSource) -> AnswerResult:
         question_id,
         AnswerStatus.ANSWERED,
         answer=RentalAnswer(vendor, event_type, rental_start, rental_end),
-        source=AnswerSource(source.caslib, source.table_name, row_id),
+        source=replace(source, row_id=row_id),
     )

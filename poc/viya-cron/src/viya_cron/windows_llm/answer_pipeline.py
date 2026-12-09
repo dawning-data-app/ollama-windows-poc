@@ -132,9 +132,15 @@ type Answer = (
 
 @dataclass(frozen=True)
 class AnswerSource:
-    """Source evidence at the level the caller can establish."""
+    caslib: str
+    table_name: str
+    row_id: str | None = None
 
-    caslib: str | None
+
+@dataclass(frozen=True)
+class TableAnswerSource:
+    """A verified table and its matching row, when identified."""
+
     table_name: str
     row_id: str | None = None
 
@@ -157,7 +163,7 @@ class AnswerResult:
     question_id: str
     status: AnswerStatus
     answer: Answer | None = None
-    source: AnswerSource | None = None
+    source: AnswerSource | TableAnswerSource | None = None
     reason: AnswerReason | None = None
     evidence: AnswerEvidence | None = None
     sources: tuple[AnswerSource, ...] = ()

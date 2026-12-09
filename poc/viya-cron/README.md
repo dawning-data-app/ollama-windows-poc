@@ -322,7 +322,7 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 Viya Job 經 `POST /v1/answers` 觸發 Windows LLM 的非同步 Q1。作答端以
 `read_cas_table(table_name)` 讀取固定表 `TAIPEI_ARENA_202601_V2`，依完整活動名稱與
-2026 年 1 月租期判定。內部結果保留表名與命中列原始 `row_id`，HTTP 回應包含
+2026 年 1 月租期判定。內部來源以 `table_name` 和命中列的原始 `row_id` 表示，HTTP 回應包含
 `question_id`、`conclusion`、`answer_state`。 [呼叫契約](src/viya_cron/windows_llm/presentation/http-contract.md)
 
 MCP 的零筆回應用 `columns` 提供欄位證據。若缺少必要欄位，作答流程保留表名並回

@@ -4,6 +4,7 @@ import asyncio
 import os
 import unittest
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import timedelta
 from typing import Annotated
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -17,7 +18,7 @@ from mcp.types import CallToolResult
 
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.windows_llm.agent import Agent, AgentContext
-from viya_cron.windows_llm.answer_pipeline import AnswerReason, AnswerResult, AnswerSource, AnswerStatus
+from viya_cron.windows_llm.answer_pipeline import AnswerReason, AnswerResult, AnswerStatus, TableAnswerSource
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
@@ -175,7 +176,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
         self.session_closed.assert_called_once_with()
         self.agent.generate.assert_awaited_once()
         result, context = self.agent.generate.await_args.args
-        self.assertEqual(result.source, AnswerSource(None, _TABLE, _ROW["row_id"]))
+        self.assertEqual(asdict(result.source), {"table_name": _TABLE, "row_id": _ROW["row_id"]})
         self.assertEqual(result.answer.vendor, _ROW["vendor"])
         self.assertEqual(context, AgentContext(QUESTION_PROMPTS[0].text))
 
@@ -284,7 +285,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
                 result, _ = self.agent.generate.await_args.args
                 self.assertEqual(result.reason, expected_reason)
                 self.assertEqual(result.source, (
-                    None if expected_reason is AnswerReason.QUERY_FAILED else AnswerSource(None, _TABLE)
+                    None if expected_reason is AnswerReason.QUERY_FAILED else TableAnswerSource(_TABLE)
                 ))
 
     def test_q1_preserves_domain_no_match_and_maps_structured_generation_failures(self) -> None:

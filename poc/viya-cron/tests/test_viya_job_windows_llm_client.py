@@ -24,9 +24,9 @@ from viya_cron.viya_job.windows_llm_client import (
 from viya_cron.windows_llm.agent import Agent
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerResult,
-    AnswerSource,
     AnswerStatus,
     RentalAnswer,
+    TableAnswerSource,
 )
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
@@ -178,7 +178,7 @@ class _FetchResult(dict):
 
 class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_http_q1_reads_named_table_and_preserves_source(self) -> None:
-        caslib = "Synthetic"
+        server_caslib = "Synthetic"
         table_name = "TAIPEI_ARENA_202601_V2"
         row = {
             "event": "2026Energy演唱會",
@@ -191,7 +191,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
         expected = AnswerResult(
             "Q1", AnswerStatus.ANSWERED,
             RentalAnswer(row["vendor"], row["event_type"], row["rental_start"], row["rental_end"]),
-            AnswerSource(None, table_name, row["row_id"]),
+            TableAnswerSource(table_name, row["row_id"]),
         )
         cas = Mock()
         cas.retrieve.return_value = _FetchResult(Fetch=DataFrame([row]))
@@ -202,7 +202,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
         mcp_port = mcp_listener.getsockname()[1]
         mcp = create_server(
             provider,
-            caslib=caslib,
+            caslib=server_caslib,
             token=mcp_token,
             port=mcp_port,
         )
@@ -285,7 +285,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cas.retrieve.call_count, 2)
         for fetch in cas.retrieve.call_args_list:
             self.assertEqual(fetch.args, ("table.fetch",))
-            self.assertEqual(fetch.kwargs["table"], {"name": table_name, "caslib": caslib})
+            self.assertEqual(fetch.kwargs["table"], {"name": table_name, "caslib": server_caslib})
         self.assertEqual(len(received), 4)
         method, path, headers, body = received[2]
         self.assertEqual((method, path, body), ("POST", "/v1/answers", {"question_id": "Q1"}))
