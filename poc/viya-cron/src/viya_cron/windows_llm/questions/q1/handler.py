@@ -2,6 +2,8 @@
 
 from datetime import date
 
+from pandas import DataFrame
+
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerReason,
     AnswerResult,
@@ -53,7 +55,7 @@ class Q1Handler(QuestionHandler):
                 result = CASTableReadResult(lookup.caslib, lookup.table_name, lookup.matched_rows)
         except Exception:
             return q1_query_failed()
-        return evaluate_q1(result)
+        return evaluate_q1(result.rows, source=AnswerSource(result.caslib, result.table_name))
 
 
 def q1_query_failed() -> AnswerResult:
@@ -62,10 +64,8 @@ def q1_query_failed() -> AnswerResult:
     )
 
 
-def evaluate_q1(result: CASTableReadResult) -> AnswerResult:
+def evaluate_q1(rows: DataFrame, *, source: AnswerSource) -> AnswerResult:
     question_id = QuestionId.Q1.value
-    source = AnswerSource(result.caslib, result.table_name)
-    rows = result.rows
     if not set(_COLUMNS).issubset(rows.columns):
         return AnswerResult(
             question_id,

@@ -43,7 +43,6 @@ class MCPClientConfig:
     url: str
     token: str = field(repr=False)
     timeout: float = 5.0
-    caslib: str | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         url_error = "MCP URL must be http://127.0.0.1:<port>/mcp."
@@ -62,10 +61,6 @@ class MCPClientConfig:
             raise ValueError("MCP Bearer token must be nonblank ASCII without whitespace.")
         if not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("MCP timeout must be positive and finite.")
-        if self.caslib is not None and (
-            not isinstance(self.caslib, str) or not self.caslib.strip()
-        ):
-            raise ValueError("MCP CAS library must be a nonblank string.")
 
 
 def get_opencode_client_config(request: Request) -> OpenCodeClientConfig:

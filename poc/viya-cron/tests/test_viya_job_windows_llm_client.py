@@ -5,6 +5,7 @@ import socket
 import unittest
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from unittest.mock import Mock
 
 import httpx
@@ -226,7 +227,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
         app = create_app(
             api_token=_TOKEN,
             opencode_client_config=OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test"),
-            mcp_client_config=MCPClientConfig(url=mcp_url, token=mcp_token, caslib=caslib),
+            mcp_client_config=MCPClientConfig(url=mcp_url, token=mcp_token),
         )
         agent = Mock(spec=Agent)
         app.dependency_overrides[get_opencode_agent] = lambda: agent
@@ -276,7 +277,10 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             agent.generate.return_value = _CONCLUSION
             answer = await asyncio.to_thread(client.answer, "Q1")
             self.assertEqual(answer, WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
-            self.assertEqual(agent.generate.await_args.args[0], expected)
+            self.assertEqual(
+                agent.generate.await_args.args[0],
+                replace(expected, source=AnswerSource(None, table_name, row["row_id"])),
+            )
             self.assertEqual(cas.retrieve.call_count, 2)
             self.assertEqual(provider.connect.call_count, 2)
 

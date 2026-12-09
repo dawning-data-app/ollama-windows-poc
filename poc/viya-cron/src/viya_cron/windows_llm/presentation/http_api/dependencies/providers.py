@@ -77,10 +77,6 @@ def get_question_processor(
     config: Annotated[MCPClientConfig, Depends(get_mcp_client_config)],
     agent: Annotated[Agent, Depends(get_opencode_agent)],
 ) -> QuestionProcessor:
-    probe = AsyncMCPTableProbe(
-        open_session=partial(open_mcp_session, config),
-        timeout=config.timeout,
-        caslib=config.caslib,
-    )
+    probe = AsyncMCPTableProbe(open_session=partial(open_mcp_session, config), timeout=config.timeout)
     q1 = Q1AnswerService(probe, agent)
     return QuestionProcessor({QuestionId.Q1.value: q1.answer})

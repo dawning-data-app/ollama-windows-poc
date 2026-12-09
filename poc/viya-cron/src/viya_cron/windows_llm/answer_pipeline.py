@@ -132,7 +132,9 @@ type Answer = (
 
 @dataclass(frozen=True)
 class AnswerSource:
-    caslib: str
+    """Source evidence at the level the caller can establish."""
+
+    caslib: str | None
     table_name: str
     row_id: str | None = None
 

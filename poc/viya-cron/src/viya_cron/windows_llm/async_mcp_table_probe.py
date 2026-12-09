@@ -3,12 +3,20 @@
 import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 
 import anyio
 import httpx
 from mcp import ClientSession, McpError
+from pandas import DataFrame
 
-from viya_cron.windows_llm.table_probe import CASTableReadResult, mcp_table_frame
+from viya_cron.windows_llm.table_probe import mcp_table_frame
+
+
+@dataclass(frozen=True, eq=False)
+class MCPTableReadResult:
+    table_name: str
+    rows: DataFrame
 
 
 class MCPTableQueryError(Exception):
@@ -21,17 +29,11 @@ class AsyncMCPTableProbe:
         *,
         open_session: Callable[[], AbstractAsyncContextManager[ClientSession]],
         timeout: float,
-        caslib: str | None = None,
     ) -> None:
         self._open_session = open_session
         self._timeout = timeout
-        self._caslib = caslib
 
-    async def read_table(self, *, table_name: str) -> CASTableReadResult:
-        caslib = self._caslib
-        if not isinstance(caslib, str) or not caslib.strip():
-            raise MCPTableQueryError("MCP lookup requires a configured CAS library.")
-
+    async def read_table(self, *, table_name: str) -> MCPTableReadResult:
         try:
             async with self._open_session() as session:
                 async with asyncio.timeout(self._timeout):
@@ -56,4 +58,4 @@ class AsyncMCPTableProbe:
             frame = mcp_table_frame(payload.get("rows"), payload.get("columns"))
         except ValueError as error:
             raise MCPTableQueryError("MCP table lookup returned invalid columns or rows.") from error
-        return CASTableReadResult(caslib, table_name, frame)
+        return MCPTableReadResult(table_name, frame)

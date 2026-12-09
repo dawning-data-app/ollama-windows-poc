@@ -100,7 +100,6 @@ from viya_cron.windows_llm.presentation.http_api.bootstrap import bootstrap_app
 mcp_client_config = MCPClientConfig(
     url="http://127.0.0.1:8766/mcp",
     token=os.environ["VIYA_CAS_MCP_TOKEN"],
-    caslib=os.environ["VIYA_CAS_MCP_CASLIB"],
 )
 app = bootstrap_app(
     opencode_client_config=opencode_client_config,
@@ -110,9 +109,7 @@ app = bootstrap_app(
 
 需要直接提供入站 token 時，可呼叫
 `create_app(api_token=..., opencode_client_config=..., mcp_client_config=...)`。
-範例中的 `VIYA_CAS_MCP_CASLIB` 由呼叫端讀取，值須與 MCP Server 的 `--caslib` 相同。
-未提供 `MCPClientConfig.caslib` 時仍可初始化 app，Q1 會在開啟 MCP session 前判定
-`Indeterminate / query_failed`。
+HTTP 作答端使用 MCP 的回傳表名與原始列 ID 作為內部來源。
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
@@ -325,7 +322,8 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 同步 Python 與 Windows LLM HTTP 的 Q1 都使用 `read_cas_table(table_name)` 讀取
 `TAIPEI_ARENA_202601_V2`。兩端在作答時比對活動全名及 2026 年 1 月租期。
-MCP 成功回應提供表名、欄位及資料列，作答端使用本機設定的 `caslib` 保存來源。
+MCP 成功回應提供表名、欄位及資料列。同步 Python 以本機設定的 `caslib` 保存資料館來源，
+HTTP 路徑保留表名與原始列 ID。
 
 ```python
 import os
@@ -975,8 +973,8 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 | `read_cas_table` | 非空白字串 `table_name` | `table_name`、完整原始欄名 `columns` 及原始資料列 `rows`。 |
 | `cas_table_exists` | 非空白字串 `table_name` | `table_name`、布林值 `exists`。 |
 
-成功回應省略 `caslib`。呼叫端依 `table_name` 核對回應，查詢來源的 `caslib` 取自本機設定。
-請配對更新 MCP Server 與 Q1 呼叫端，同步探針及 HTTP 的 `MCPClientConfig` 需使用與 Server 相同的 `caslib`。
+成功回應省略 `caslib`，呼叫端依 `table_name` 核對回應。同步探針使用與 Server 相同的
+`caslib` 設定。HTTP 路徑的來源由回傳表名及原始列 ID 組成。
 
 兩個工具都只接受 `table_name`，額外傳入 `caslib`、欄位或其他參數會在開啟 CAS session 前
 收到 MCP tool error。全表讀取保留 CAS 回傳的欄位與順序，日期時間序列化為 ISO 8601，
