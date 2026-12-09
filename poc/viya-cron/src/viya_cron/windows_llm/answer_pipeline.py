@@ -284,7 +284,7 @@ class TableQuestionHandler(QuestionHandler, ABC):
 class AnswerPipeline:
     def __init__(
         self,
-        q1_handler: QuestionHandler,
+        q1_handler: QuestionHandler | None = None,
         *,
         q2_handler: QuestionHandler | None = None,
         q3_handler: QuestionHandler | None = None,

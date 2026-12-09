@@ -293,7 +293,6 @@ class MCPAnswerPipelineTests(unittest.IsolatedAsyncioTestCase):
     def _monthly_pipeline(self, url):
         probe = MCPTableProbe(url=url, token=_TOKEN, caslib="approved")
         return AnswerPipeline(
-            Mock(spec=QuestionHandler),
             q2_handler=Q2Handler(probe, caslib="approved"), q3_handler=Q3Handler(probe, caslib="approved"),
             q4_handler=Q4Handler(probe, caslib="approved"), q5_handler=Q5Handler(probe, caslib="approved"),
             q6_handler=Q6Handler(probe, caslib="approved"),

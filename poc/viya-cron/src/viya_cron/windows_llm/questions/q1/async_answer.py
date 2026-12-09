@@ -5,7 +5,7 @@ from viya_cron.windows_llm.agent import Agent, AgentContext
 from viya_cron.windows_llm.answer_pipeline import QuestionId, TableAnswerSource
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe, MCPTableQueryError
 from viya_cron.windows_llm.question_processor import QuestionAnswer
-from viya_cron.windows_llm.questions.q1.handler import evaluate_q1, q1_query_failed
+from viya_cron.windows_llm.questions.q1.handler import Q1Handler, q1_query_failed
 
 
 _TABLE_NAME = "TAIPEI_ARENA_202601_V2"
@@ -24,6 +24,6 @@ class Q1AnswerService:
             result = q1_query_failed()
         else:
             source = TableAnswerSource(lookup.table_name)
-            result = evaluate_q1(lookup.rows, source=source)
+            result = Q1Handler(lookup.rows, source=source).handle()
         conclusion = await self._agent.generate(result, AgentContext(_QUESTION.text))
         return QuestionAnswer(result=result, conclusion=conclusion)

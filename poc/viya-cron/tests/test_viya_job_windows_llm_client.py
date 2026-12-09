@@ -5,7 +5,7 @@ import socket
 import unittest
 from collections.abc import Callable
 from contextlib import nullcontext
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import httpx
 import uvicorn
@@ -35,6 +35,7 @@ from viya_cron.windows_llm.presentation.http_api import (
 )
 from viya_cron.windows_llm.presentation.http_api.dependencies import get_opencode_agent
 from viya_cron.windows_llm.presentation.mcp_server import create_server
+from viya_cron.windows_llm.questions.q1.handler import Q1Handler
 
 
 _TOKEN = "synthetic-windows-api-token"
@@ -177,7 +178,7 @@ class _FetchResult(dict):
 
 
 class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
-    async def test_http_q1_reads_named_table_and_preserves_source(self) -> None:
+    async def test_http_q1_reads_once_and_calls_the_handler_with_table_source(self) -> None:
         server_caslib = "Synthetic"
         table_name = "TAIPEI_ARENA_202601_V2"
         row = {
@@ -207,6 +208,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             port=mcp_port,
         )
         mcp_calls = []
+        expected_read = {"name": "read_cas_table", "arguments": {"table_name": table_name}}
 
         async def capture_tool_calls(request, call_next):
             if request.method == "POST":
@@ -266,9 +268,12 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(mcp_calls, [])
 
             agent.generate.return_value = _CONCLUSION
-            answer = await asyncio.to_thread(client.answer, "Q1")
+            with patch.object(Q1Handler, "handle", autospec=True, side_effect=Q1Handler.handle) as handle:
+                answer = await asyncio.to_thread(client.answer, "Q1")
+                handle.assert_called_once()
             self.assertEqual(answer, WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
             self.assertEqual(agent.generate.await_args.args[0], expected)
+            self.assertEqual(mcp_calls, [expected_read])
             cas.retrieve.assert_called_once()
             provider.connect.assert_called_once_with()
 
@@ -278,9 +283,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(generation_error.exception.status_code, 500)
             self.assertFalse(http_client.is_closed)
 
-        self.assertEqual(mcp_calls, [
-            {"name": "read_cas_table", "arguments": {"table_name": table_name}},
-        ] * 2)
+        self.assertEqual(mcp_calls, [expected_read, expected_read])
         self.assertEqual(provider.connect.call_count, 2)
         self.assertEqual(cas.retrieve.call_count, 2)
         for fetch in cas.retrieve.call_args_list:
