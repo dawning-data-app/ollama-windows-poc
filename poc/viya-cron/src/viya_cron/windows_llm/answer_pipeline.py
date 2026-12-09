@@ -282,10 +282,9 @@ class TableQuestionHandler(QuestionHandler, ABC):
 
 
 class AnswerPipeline:
-    """Dispatch the configured synchronous handlers for Q2 through Q6."""
-
     def __init__(
         self,
+        q1_handler: QuestionHandler,
         *,
         q2_handler: QuestionHandler | None = None,
         q3_handler: QuestionHandler | None = None,
@@ -294,6 +293,7 @@ class AnswerPipeline:
         q6_handler: QuestionHandler | None = None,
     ) -> None:
         self._handlers = {
+            QuestionId.Q1: q1_handler,
             QuestionId.Q2: q2_handler,
             QuestionId.Q3: q3_handler,
             QuestionId.Q4: q4_handler,
@@ -309,7 +309,7 @@ class AnswerPipeline:
                 question_id, AnswerStatus.FAILED, reason=AnswerReason.INVALID_QUESTION_ID
             )
 
-        handler = self._handlers.get(parsed_id)
+        handler = self._handlers[parsed_id]
         if handler is not None:
             return handler.handle()
         return AnswerResult(
