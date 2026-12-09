@@ -7,19 +7,17 @@ from urllib.parse import urlsplit
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from pandas import DataFrame
 
 from viya_cron.windows_llm.table_probe import (
     ARENA_MONTH_TABLES,
     ArenaMonthMissing,
-    CASTableProbeResult,
     CASTableReadResult,
-    TableProbe,
     TableReadProbe,
+    mcp_table_frame,
 )
 
 
-class MCPTableProbe(TableProbe, TableReadProbe):
+class MCPTableProbe(TableReadProbe):
     """Use synchronous table interfaces with a loopback MCP endpoint."""
 
     def __init__(
@@ -28,7 +26,6 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         url: str,
         token: str,
         caslib: str,
-        table_name: str | None = None,
         timeout: float = 5.0,
     ) -> None:
         port = urlsplit(url).port
@@ -39,36 +36,21 @@ class MCPTableProbe(TableProbe, TableReadProbe):
             or any(char.isspace() for char in token)
         ):
             raise ValueError("MCP Bearer token must be nonblank ASCII without whitespace.")
-        if not caslib.strip() or (table_name is not None and not table_name.strip()):
-            raise ValueError("Approved CAS library and table names must be nonblank.")
+        if not caslib.strip():
+            raise ValueError("The CAS library name must be nonblank.")
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("MCP timeout must be positive and finite.")
         self._url = url
         self._token = token
         self._caslib = caslib
-        self._table_name = table_name
         self._timeout = timeout
 
-    def probe(
-        self, *, caslib: str, table_name: str, keyword: str
-    ) -> CASTableProbeResult:
-        """Use the legacy Q1 search protocol when connected to an older server."""
-        if (caslib, table_name) != (self._caslib, self._table_name):
-            raise ValueError("MCP lookup must use the approved CAS table.")
-        response, rows = self._query(
-            caslib, table_name, "search_cas_table",
-            {"keyword": keyword, "table_name": table_name}, "matched_rows",
-        )
-        if response.get("caslib") != caslib:
-            raise ValueError("MCP search response must identify the requested CAS library.")
-        columns = response.get("columns", list(rows[0]) if rows else [])
-        return CASTableProbeResult(caslib, table_name, self._frame(rows, columns))
-
     def read_table(self, *, caslib: str, table_name: str) -> CASTableReadResult:
-        response, rows = self._query(
-            caslib, table_name, "read_cas_table", {"table_name": table_name}, "rows",
+        response = self._request_table(
+            caslib, table_name, "read_cas_table", {"table_name": table_name},
         )
-        return CASTableReadResult(caslib, table_name, self._frame(rows, response.get("columns")))
+        frame = mcp_table_frame(response.get("rows"), response.get("columns"))
+        return CASTableReadResult(caslib, table_name, frame)
 
     def read_arena_month(self, month: str) -> CASTableReadResult:
         table_name = ARENA_MONTH_TABLES[month]
@@ -98,29 +80,6 @@ class MCPTableProbe(TableProbe, TableReadProbe):
         if not isinstance(response, dict) or response.get("table_name") != table_name:
             raise ValueError("MCP response must identify the requested CAS table.")
         return response
-
-    def _query(
-        self,
-        caslib: str,
-        table_name: str,
-        tool: str,
-        arguments: dict[str, object],
-        rows_key: str,
-    ) -> tuple[dict[str, object], list[dict[str, object]]]:
-        response = self._request_table(caslib, table_name, tool, arguments)
-        rows = response.get(rows_key)
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ValueError(f"MCP {rows_key} must be a list of records.")
-        return response, rows
-
-    @staticmethod
-    def _frame(rows: list[dict[str, object]], columns: object) -> DataFrame:
-        if not isinstance(columns, list) or not all(isinstance(column, str) for column in columns):
-            raise ValueError("MCP columns must be a list of strings.")
-        column_names = set(columns)
-        if len(column_names) != len(columns) or any(row.keys() != column_names for row in rows):
-            raise ValueError("MCP columns and matched row keys must agree.")
-        return DataFrame(rows, columns=columns, dtype=object)
 
     async def _call(self, tool: str, arguments: dict[str, object]) -> dict[str, object] | None:
         headers = {"Authorization": f"Bearer {self._token}"}

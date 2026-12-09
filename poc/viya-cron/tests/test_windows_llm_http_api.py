@@ -4,6 +4,7 @@ import asyncio
 import os
 import unittest
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import timedelta
 from typing import Annotated
 from unittest.mock import AsyncMock, Mock, call, patch
@@ -17,7 +18,7 @@ from mcp.types import CallToolResult
 
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.windows_llm.agent import Agent, AgentContext
-from viya_cron.windows_llm.answer_pipeline import AnswerReason, AnswerResult, AnswerSource, AnswerStatus
+from viya_cron.windows_llm.answer_pipeline import AnswerReason, AnswerResult, AnswerStatus, TableAnswerSource
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
@@ -51,7 +52,6 @@ _REQUEST = {"question_id": "Q1"}
 _CONCLUSION = "這是一則用於驗證往返的繁體中文結論。"
 _RESPONSE = {"question_id": "Q1", "conclusion": _CONCLUSION, "answer_state": "Answered"}
 _TABLE = "TAIPEI_ARENA_202601_V2"
-_CASLIB = "ObservedArena"
 _ROW = {
     "event": "2026Energy演唱會",
     "rental_start": "2025-12-31",
@@ -60,10 +60,12 @@ _ROW = {
     "event_type": "演唱會",
     "row_id": "synthetic-q1",
 }
-_LOOKUP = {"caslib": _CASLIB, "table_name": _TABLE, "columns": list(_ROW), "matched_rows": [_ROW]}
-_TOOL_ARGS = {"table_name": _TABLE, "keyword": _ROW["event"]}
+_LOOKUP = {"table_name": _TABLE, "columns": list(_ROW), "rows": [_ROW]}
+_TOOL_ARGS = {"table_name": _TABLE}
 _OPENCODE_CLIENT_CONFIG = OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test")
-_MCP_CLIENT_CONFIG = MCPClientConfig(url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token")
+_MCP_CLIENT_CONFIG = MCPClientConfig(
+    url="http://127.0.0.1:18766/mcp", token="synthetic-mcp-token",
+)
 
 
 def _make_app(
@@ -165,16 +167,16 @@ class WindowsLLMHTTPTests(unittest.TestCase):
         self.enterContext(patch.object(providers, "open_mcp_session", open_session))
         self.client = self.enterContext(TestClient(self.app))
 
-    def test_valid_request_preserves_conclusion_and_source(self) -> None:
+    def test_valid_request_preserves_conclusion_and_table_row_source(self) -> None:
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), _RESPONSE)
-        self.session.call_tool.assert_awaited_once_with("search_cas_table", _TOOL_ARGS)
+        self.session.call_tool.assert_awaited_once_with("read_cas_table", _TOOL_ARGS)
         self.session_closed.assert_called_once_with()
         self.agent.generate.assert_awaited_once()
         result, context = self.agent.generate.await_args.args
-        self.assertEqual(result.source, AnswerSource(_CASLIB, _TABLE, _ROW["row_id"]))
+        self.assertEqual(asdict(result.source), {"table_name": _TABLE, "row_id": _ROW["row_id"]})
         self.assertEqual(result.answer.vendor, _ROW["vendor"])
         self.assertEqual(context, AgentContext(QUESTION_PROMPTS[0].text))
 
@@ -258,17 +260,15 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
     def test_lookup_outcomes_preserve_source_and_domain_reason(self) -> None:
         for name, response_payload, expected_state, expected_reason in (
-            ("empty", _LOOKUP | {"matched_rows": []}, AnswerStatus.NO_MATCH, None),
-            ("other event", _LOOKUP | {"matched_rows": [_ROW | {"event": "其他活動"}]}, AnswerStatus.NO_MATCH, None),
-            ("multiple", _LOOKUP | {"matched_rows": [_ROW, _ROW | {"row_id": "second"}]},
+            ("empty", _LOOKUP | {"rows": []}, AnswerStatus.NO_MATCH, None),
+            ("other event", _LOOKUP | {"rows": [_ROW | {"event": "其他活動"}]}, AnswerStatus.NO_MATCH, None),
+            ("multiple", _LOOKUP | {"rows": [_ROW, _ROW | {"row_id": "second"}]},
              AnswerStatus.INDETERMINATE, AnswerReason.MULTIPLE_MATCHES),
-            ("missing business columns", _LOOKUP | {"columns": ["event"], "matched_rows": []},
+            ("missing business columns", _LOOKUP | {"columns": ["event"], "rows": []},
              AnswerStatus.INDETERMINATE, AnswerReason.INVALID_SOURCE_DATA),
-            ("bad row keys", _LOOKUP | {"matched_rows": [{"event": _ROW["event"]}]},
+            ("bad row keys", _LOOKUP | {"rows": [{"event": _ROW["event"]}]},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
             ("other table", _LOOKUP | {"table_name": "INVALID"},
-             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
-            ("blank source", _LOOKUP | {"caslib": " "},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
             ("duplicate columns", _LOOKUP | {"columns": [*_ROW, "event"]},
              AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
@@ -285,12 +285,12 @@ class WindowsLLMHTTPTests(unittest.TestCase):
                 result, _ = self.agent.generate.await_args.args
                 self.assertEqual(result.reason, expected_reason)
                 self.assertEqual(result.source, (
-                    None if expected_reason is AnswerReason.QUERY_FAILED else AnswerSource(_CASLIB, _TABLE)
+                    None if expected_reason is AnswerReason.QUERY_FAILED else TableAnswerSource(_TABLE)
                 ))
 
     def test_q1_preserves_domain_no_match_and_maps_structured_generation_failures(self) -> None:
         self.session.call_tool.return_value = CallToolResult(
-            content=[], structuredContent=_LOOKUP | {"matched_rows": []}
+            content=[], structuredContent=_LOOKUP | {"rows": []}
         )
         del self.app.dependency_overrides[get_opencode_agent]
         cases = (
@@ -363,7 +363,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
             await asyncio.Event().wait()
 
         self.app.dependency_overrides[get_mcp_client_config] = lambda: MCPClientConfig(
-            url=_MCP_CLIENT_CONFIG.url, token=_MCP_CLIENT_CONFIG.token, timeout=0.025
+            url=_MCP_CLIENT_CONFIG.url, token=_MCP_CLIENT_CONFIG.token, timeout=0.025,
         )
         self.session.call_tool.side_effect = stalls
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
@@ -412,7 +412,7 @@ class WindowsLLMAsyncResourceTests(unittest.IsolatedAsyncioTestCase):
         probe = AsyncMCPTableProbe(open_session=open_session, timeout=5)
 
         async with asyncio.timeout(2):
-            task = asyncio.create_task(probe.probe(table_name=_TABLE, keyword=_ROW["event"]))
+            task = asyncio.create_task(probe.read_table(table_name=_TABLE))
             await entered.wait()
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
@@ -774,7 +774,7 @@ class WindowsLLMHTTPDependencyTests(unittest.TestCase):
             initialize.assert_awaited_once()
         self.assertEqual(events, ["transport closed"])
 
-    def test_mcp_client_config_accepts_only_valid_loopback_url_bearer_and_timeout(self) -> None:
+    def test_mcp_client_config_rejects_invalid_connections(self) -> None:
         defaults = {"url": "http://127.0.0.1:18766/mcp", "token": "synthetic-token"}
         for invalid in (
             {"url": "http://localhost:18766/mcp"},

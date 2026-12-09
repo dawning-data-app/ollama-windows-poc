@@ -138,6 +138,14 @@ class AnswerSource:
 
 
 @dataclass(frozen=True)
+class TableAnswerSource:
+    """A verified table and its matching row, when identified."""
+
+    table_name: str
+    row_id: str | None = None
+
+
+@dataclass(frozen=True)
 class AnswerRowSource:
     row_id: str
     source: AnswerSource
@@ -155,7 +163,7 @@ class AnswerResult:
     question_id: str
     status: AnswerStatus
     answer: Answer | None = None
-    source: AnswerSource | None = None
+    source: AnswerSource | TableAnswerSource | None = None
     reason: AnswerReason | None = None
     evidence: AnswerEvidence | None = None
     sources: tuple[AnswerSource, ...] = ()
@@ -276,7 +284,7 @@ class TableQuestionHandler(QuestionHandler, ABC):
 class AnswerPipeline:
     def __init__(
         self,
-        q1_handler: QuestionHandler,
+        q1_handler: QuestionHandler | None = None,
         *,
         q2_handler: QuestionHandler | None = None,
         q3_handler: QuestionHandler | None = None,

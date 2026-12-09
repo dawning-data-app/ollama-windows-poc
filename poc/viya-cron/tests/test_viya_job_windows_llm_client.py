@@ -4,11 +4,14 @@ import asyncio
 import socket
 import unittest
 from collections.abc import Callable
-from unittest.mock import Mock
+from contextlib import nullcontext
+from unittest.mock import Mock, patch
 
 import httpx
 import uvicorn
 from fastapi import Request
+from pandas import DataFrame
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from viya_cron.integration.connection.protocols import ConnectionProvider
 from viya_cron.viya_job.config import WindowsLLMClientConfig
@@ -19,6 +22,12 @@ from viya_cron.viya_job.windows_llm_client import (
     WindowsLLMClientError,
 )
 from viya_cron.windows_llm.agent import Agent
+from viya_cron.windows_llm.answer_pipeline import (
+    AnswerResult,
+    AnswerStatus,
+    RentalAnswer,
+    TableAnswerSource,
+)
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
@@ -26,6 +35,7 @@ from viya_cron.windows_llm.presentation.http_api import (
 )
 from viya_cron.windows_llm.presentation.http_api.dependencies import get_opencode_agent
 from viya_cron.windows_llm.presentation.mcp_server import create_server
+from viya_cron.windows_llm.questions.q1.handler import Q1Handler
 
 
 _TOKEN = "synthetic-windows-api-token"
@@ -163,24 +173,59 @@ class WindowsLLMClientTransportTests(unittest.TestCase):
                 self.assertIsNone(error.exception.status_code)
 
 
+class _FetchResult(dict):
+    severity = 0
+
+
 class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
-    async def test_q1_http_reports_missing_legacy_mcp_tool_without_accessing_cas(self) -> None:
+    async def test_http_q1_reads_once_and_calls_the_handler_with_table_source(self) -> None:
+        server_caslib = "Synthetic"
+        table_name = "TAIPEI_ARENA_202601_V2"
+        row = {
+            "event": "2026Energy演唱會",
+            "vendor": "用心音樂國際有限公司",
+            "event_type": "娛樂",
+            "rental_start": "2026-01-05",
+            "rental_end": "2026-01-11",
+            "row_id": "synthetic-q1",
+        }
+        expected = AnswerResult(
+            "Q1", AnswerStatus.ANSWERED,
+            RentalAnswer(row["vendor"], row["event_type"], row["rental_start"], row["rental_end"]),
+            TableAnswerSource(table_name, row["row_id"]),
+        )
+        cas = Mock()
+        cas.retrieve.return_value = _FetchResult(Fetch=DataFrame([row]))
         provider = Mock(spec=ConnectionProvider)
+        provider.connect.side_effect = lambda: nullcontext(cas)
         mcp_token = "synthetic-mcp-token"
         mcp_listener = self._listen()
         mcp_port = mcp_listener.getsockname()[1]
         mcp = create_server(
             provider,
-            caslib="Synthetic",
+            caslib=server_caslib,
             token=mcp_token,
             port=mcp_port,
         )
-        await self._serve(mcp.streamable_http_app(), mcp_listener)
+        mcp_calls = []
+        expected_read = {"name": "read_cas_table", "arguments": {"table_name": table_name}}
+
+        async def capture_tool_calls(request, call_next):
+            if request.method == "POST":
+                payload = await request.json()
+                if payload.get("method") == "tools/call":
+                    mcp_calls.append(payload["params"])
+            return await call_next(request)
+
+        mcp_app = mcp.streamable_http_app()
+        mcp_app.add_middleware(BaseHTTPMiddleware, dispatch=capture_tool_calls)
+        await self._serve(mcp_app, mcp_listener)
+        mcp_url = f"http://127.0.0.1:{mcp_port}/mcp"
 
         app = create_app(
             api_token=_TOKEN,
             opencode_client_config=OpenCodeClientConfig(base_url="http://127.0.0.1:14096", model="ollama/test"),
-            mcp_client_config=MCPClientConfig(url=f"http://127.0.0.1:{mcp_port}/mcp", token=mcp_token),
+            mcp_client_config=MCPClientConfig(url=mcp_url, token=mcp_token),
         )
         agent = Mock(spec=Agent)
         app.dependency_overrides[get_opencode_agent] = lambda: agent
@@ -220,21 +265,30 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             provider.connect.assert_not_called()
             agent.generate.assert_not_awaited()
 
-            conclusion = "資料不足，無法判定。"
-            agent.generate.return_value = conclusion
-            answer = await asyncio.to_thread(client.answer, "Q1")
-            self.assertEqual(answer, WindowsLLMAnswer("Q1", conclusion, AnswerState.INDETERMINATE))
-            result, _ = agent.generate.await_args.args
-            self.assertEqual(result.reason.value, "query_failed")
-            self.assertIsNone(result.source)
+            self.assertEqual(mcp_calls, [])
+
+            agent.generate.return_value = _CONCLUSION
+            with patch.object(Q1Handler, "handle", autospec=True, side_effect=Q1Handler.handle) as handle:
+                answer = await asyncio.to_thread(client.answer, "Q1")
+                handle.assert_called_once()
+            self.assertEqual(answer, WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
+            self.assertEqual(agent.generate.await_args.args[0], expected)
+            self.assertEqual(mcp_calls, [expected_read])
+            cas.retrieve.assert_called_once()
+            provider.connect.assert_called_once_with()
 
             agent.generate.side_effect = RuntimeError("private generation detail")
             with self.assertRaises(WindowsLLMClientError) as generation_error:
                 await asyncio.to_thread(client.answer, "Q1")
             self.assertEqual(generation_error.exception.status_code, 500)
-            provider.connect.assert_not_called()
             self.assertFalse(http_client.is_closed)
 
+        self.assertEqual(mcp_calls, [expected_read, expected_read])
+        self.assertEqual(provider.connect.call_count, 2)
+        self.assertEqual(cas.retrieve.call_count, 2)
+        for fetch in cas.retrieve.call_args_list:
+            self.assertEqual(fetch.args, ("table.fetch",))
+            self.assertEqual(fetch.kwargs["table"], {"name": table_name, "caslib": server_caslib})
         self.assertEqual(len(received), 4)
         method, path, headers, body = received[2]
         self.assertEqual((method, path, body), ("POST", "/v1/answers", {"question_id": "Q1"}))
