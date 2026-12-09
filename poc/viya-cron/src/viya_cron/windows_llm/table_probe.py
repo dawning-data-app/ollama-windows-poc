@@ -62,13 +62,6 @@ class TableReadProbe(Protocol):
         ...
 
 
-@runtime_checkable
-class ConfiguredTableReadProbe(Protocol):
-    def read_configured_table(self, *, caslib: str, table_name: str) -> CASTableReadResult:
-        """Read the fixed table approved for this question."""
-        ...
-
-
 def mcp_table_frame(rows: object, columns: object) -> DataFrame:
     """Check that the observed MCP schema describes every returned row."""
     if not isinstance(columns, list) or not all(isinstance(column, str) for column in columns):

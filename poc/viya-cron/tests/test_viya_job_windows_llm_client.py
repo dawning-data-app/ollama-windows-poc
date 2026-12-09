@@ -5,7 +5,6 @@ import socket
 import unittest
 from collections.abc import Callable
 from contextlib import nullcontext
-from dataclasses import replace
 from unittest.mock import Mock
 
 import httpx
@@ -24,13 +23,11 @@ from viya_cron.viya_job.windows_llm_client import (
 )
 from viya_cron.windows_llm.agent import Agent
 from viya_cron.windows_llm.answer_pipeline import (
-    AnswerPipeline,
     AnswerResult,
     AnswerSource,
     AnswerStatus,
     RentalAnswer,
 )
-from viya_cron.windows_llm.mcp_table_probe import MCPTableProbe
 from viya_cron.windows_llm.presentation.http_api import (
     MCPClientConfig,
     OpenCodeClientConfig,
@@ -38,7 +35,6 @@ from viya_cron.windows_llm.presentation.http_api import (
 )
 from viya_cron.windows_llm.presentation.http_api.dependencies import get_opencode_agent
 from viya_cron.windows_llm.presentation.mcp_server import create_server
-from viya_cron.windows_llm.questions.q1.handler import Q1Handler
 
 
 _TOKEN = "synthetic-windows-api-token"
@@ -181,7 +177,7 @@ class _FetchResult(dict):
 
 
 class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
-    async def test_sync_and_http_q1_read_the_same_table_and_preserve_source(self) -> None:
+    async def test_http_q1_reads_named_table_and_preserves_source(self) -> None:
         caslib = "Synthetic"
         table_name = "TAIPEI_ARENA_202601_V2"
         row = {
@@ -195,7 +191,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
         expected = AnswerResult(
             "Q1", AnswerStatus.ANSWERED,
             RentalAnswer(row["vendor"], row["event_type"], row["rental_start"], row["rental_end"]),
-            AnswerSource(caslib, table_name, row["row_id"]),
+            AnswerSource(None, table_name, row["row_id"]),
         )
         cas = Mock()
         cas.retrieve.return_value = _FetchResult(Fetch=DataFrame([row]))
@@ -268,21 +264,13 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             agent.generate.assert_not_awaited()
 
             self.assertEqual(mcp_calls, [])
-            probe = MCPTableProbe(url=mcp_url, token=mcp_token, caslib=caslib, table_name=table_name)
-            pipeline = AnswerPipeline(Q1Handler(probe, caslib=caslib, table_name=table_name))
-            self.assertEqual(await asyncio.to_thread(pipeline.run, "Q1"), expected)
-            cas.retrieve.assert_called_once()
-            provider.connect.assert_called_once_with()
 
             agent.generate.return_value = _CONCLUSION
             answer = await asyncio.to_thread(client.answer, "Q1")
             self.assertEqual(answer, WindowsLLMAnswer("Q1", _CONCLUSION, AnswerState.ANSWERED))
-            self.assertEqual(
-                agent.generate.await_args.args[0],
-                replace(expected, source=AnswerSource(None, table_name, row["row_id"])),
-            )
-            self.assertEqual(cas.retrieve.call_count, 2)
-            self.assertEqual(provider.connect.call_count, 2)
+            self.assertEqual(agent.generate.await_args.args[0], expected)
+            cas.retrieve.assert_called_once()
+            provider.connect.assert_called_once_with()
 
             agent.generate.side_effect = RuntimeError("private generation detail")
             with self.assertRaises(WindowsLLMClientError) as generation_error:
@@ -292,9 +280,9 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(mcp_calls, [
             {"name": "read_cas_table", "arguments": {"table_name": table_name}},
-        ] * 3)
-        self.assertEqual(provider.connect.call_count, 3)
-        self.assertEqual(cas.retrieve.call_count, 3)
+        ] * 2)
+        self.assertEqual(provider.connect.call_count, 2)
+        self.assertEqual(cas.retrieve.call_count, 2)
         for fetch in cas.retrieve.call_args_list:
             self.assertEqual(fetch.args, ("table.fetch",))
             self.assertEqual(fetch.kwargs["table"], {"name": table_name, "caslib": caslib})

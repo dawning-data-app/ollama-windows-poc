@@ -280,7 +280,7 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 ## Windows LLM 的 Q1 作答
 
-呼叫端提供一張已核准的表。Q1 從 `event` 欄找候選資料，再核對完整活動名稱 `2026Energy演唱會`。租期只要涵蓋 2026 年 1 月任一天即符合，回傳原始起訖日與同次查詢的來源。合成表使用 `event`、`vendor`、`event_type`、`rental_start`、`rental_end`、`row_id`，日期為 `YYYY-MM-DD`，列 ID 為表內唯一且穩定的非空字串。
+同步 Python 透過直接 SWAT 探針讀取呼叫端指定的核准表。Q1 從 `event` 欄找候選資料，再核對完整活動名稱 `2026Energy演唱會`。租期只要涵蓋 2026 年 1 月任一天即符合，回傳原始起訖日與同次查詢的來源。合成表使用 `event`、`vendor`、`event_type`、`rental_start`、`rental_end`、`row_id`，日期為 `YYYY-MM-DD`，列 ID 為表內唯一且穩定的非空字串。
 
 ```python
 from viya_cron.windows_llm.adapter import Adapter
@@ -320,49 +320,15 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 ### Q1 透過本機唯讀 MCP 作答
 
-同步 Python 與 Windows LLM HTTP 的 Q1 都使用 `read_cas_table(table_name)` 讀取
-`TAIPEI_ARENA_202601_V2`。兩端在作答時比對活動全名及 2026 年 1 月租期。
-MCP 成功回應提供表名、欄位及資料列。同步 Python 以本機設定的 `caslib` 保存資料館來源，
-HTTP 路徑保留表名與原始列 ID。
+Viya Job 經 `POST /v1/answers` 觸發 Windows LLM 的非同步 Q1。作答端以
+`read_cas_table(table_name)` 讀取固定表 `TAIPEI_ARENA_202601_V2`，依完整活動名稱與
+2026 年 1 月租期判定。內部結果保留表名與命中列原始 `row_id`，HTTP 回應包含
+`question_id`、`conclusion`、`answer_state`。 [呼叫契約](src/viya_cron/windows_llm/presentation/http-contract.md)
 
-```python
-import os
-
-from viya_cron.windows_llm.answer_pipeline import AnswerPipeline
-from viya_cron.windows_llm.mcp_table_probe import MCPTableProbe
-from viya_cron.windows_llm.questions.q1.handler import Q1Handler
-
-caslib = os.environ["VIYA_CAS_MCP_CASLIB"]
-table_name = "TAIPEI_ARENA_202601_V2"
-probe = MCPTableProbe(
-    url="http://127.0.0.1:8766/mcp",
-    token=os.environ["VIYA_CAS_MCP_TOKEN"],
-    caslib=caslib,
-    table_name=table_name,
-)
-pipeline = AnswerPipeline(Q1Handler(probe, caslib=caslib, table_name=table_name))
-result = pipeline.run("Q1")
-```
-
-在異步呼叫端可使用 `await asyncio.to_thread(pipeline.run, "Q1")`。
-服務的零筆回應用 `columns` 證明必要欄位。若回應缺少欄位證據，既有作答流程保留
-表來源並回 `Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗回
-`Indeterminate / query_failed`。合成表的成功案例使用原有 `YYYY-MM-DD` 字串
-和穩定的非空字串 `row_id`。
-
-#### Q1 MCP 接線的 `python-implementation` 工作契約
-
-| 欄位 | Topic 邊界 |
-| --- | --- |
-| `In-Scope` | MCP 探針、固定表與列驗證、Python 組裝範例和本機傳輸驗收。 |
-| `Out-Of-Scope` | OpenCode、Cron、Q2–Q6 作答、結果回寫、正式 Windows／CAS 驗收及部署。 |
-| `ReadOnly` | `AnswerPipeline`、`Q1Handler`、`TableProbe`、直接探針、MCP server、設定、`pyproject.toml` 及 `uv.lock`。 |
-| `Written` | `src/viya_cron/windows_llm/mcp_table_probe.py`、`tests/test_mcp_answer_pipeline.py`。 |
-| `Deleted` | 無。 |
-| `Modify` | 本頁的 Q1 作答專節。 |
-| `Goal` | `run("Q1")` 實際經 MCP 回傳既有作答結果與可核對來源。 |
-| `Non-Goal` | 通用問答框架及正式欄位、日期、列 ID 映射。 |
-| `TestCase` | 驗證實際 loopback MCP 的答案與來源、月份邊界、完整及不足的零筆、舊版回應、查詢失敗、逾時清理與題號分派，並執行完整離線回歸。 |
+MCP 的零筆回應用 `columns` 提供欄位證據。若缺少必要欄位，作答流程保留表名並回
+`Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗回
+`Indeterminate / query_failed`。同步 Python Q1 的 MCP 接線已退役，直接 SWAT 的
+Python 組裝範例見上節。
 
 ## Windows LLM 的 Q2–Q6 作答
 
@@ -404,7 +370,7 @@ result = pipeline.run("Q2")
 ```
 
 `sources` 提供實讀表或 Q6 清冊來源，`evidence.row_sources` 可核對各列的表和當次讀取列序。
-原先傳入 `table_name` 的 Q2–Q6 組裝仍可讀取使用標準作答欄位的單張表。
+將 `table_name` 傳給 Q2–Q6 Handler，仍可讀取使用標準作答欄位的單張表。
 
 必需月表確認缺失時回 `Indeterminate / source_missing`。傳輸、讀取或來源身分核對失敗時
 回 `Indeterminate / query_failed`。可信表的欄位缺漏或列資料無效時回
@@ -575,7 +541,7 @@ Q1 指向 `TAIPEI_ARENA_202601_V2`，固定 caslib 與可讀表由 MCP server �
 
 ### Q1 非同步 HTTP 接線的 `python-implementation` 工作契約
 
-Viya Client 經 `POST /v1/answers` 呼叫 Q1。路由等待共用的 `QuestionProcessor.run(question_id)`，由 `get_question_processor` 註冊 Q1 作答服務。未註冊題號回 `422`。Windows LLM 以 `TAIPEI_ARENA_202601_V2` 和 `2026Energy演唱會` 呼叫具名 MCP 查詢，共用既有 Q1 判定，再等待 OpenCode 產文及清理。MCP 管理核准表與 `caslib`，Windows LLM 核對表名並採用回傳來源。本機測試以合成六欄表經具名 MCP Server 往返，OpenCode 產文使用替身。真實 OpenCode 搭配同一 MCP 契約另行驗收。
+Viya Client 經 `POST /v1/answers` 呼叫 Q1。路由等待共用的 `QuestionProcessor.run(question_id)`，由 `get_question_processor` 註冊 Q1 作答服務。未註冊題號回 `422`。Windows LLM 以固定表名 `TAIPEI_ARENA_202601_V2` 呼叫 `read_cas_table`，在本機使用既有 Q1 規則比對 `2026Energy演唱會`，再等待 OpenCode 產文及清理。MCP Server 依自己的設定選擇資料館。Windows LLM 核對表名，並保留表名與命中列原始 ID。本機測試以合成六欄表經具名 MCP Server 往返，OpenCode 產文使用替身。真實 OpenCode 搭配同一 MCP 契約另行驗收。
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
@@ -973,8 +939,8 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 | `read_cas_table` | 非空白字串 `table_name` | `table_name`、完整原始欄名 `columns` 及原始資料列 `rows`。 |
 | `cas_table_exists` | 非空白字串 `table_name` | `table_name`、布林值 `exists`。 |
 
-成功回應省略 `caslib`，呼叫端依 `table_name` 核對回應。同步探針使用與 Server 相同的
-`caslib` 設定。HTTP 路徑的來源由回傳表名及原始列 ID 組成。
+成功回應省略 `caslib`，呼叫端依 `table_name` 核對回應。Q2–Q6 的同步 MCP 探針使用
+與 Server 相同的 `caslib` 設定。Q1 HTTP 路徑的來源由回傳表名及原始列 ID 組成。
 
 兩個工具都只接受 `table_name`，額外傳入 `caslib`、欄位或其他參數會在開啟 CAS session 前
 收到 MCP tool error。全表讀取保留 CAS 回傳的欄位與順序，日期時間序列化為 ISO 8601，
@@ -999,8 +965,8 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
 
 `--table-name`、`--approved-table-name` 和 `--search-column` 已移除。呼叫時明確指定表名，
 例如向 `cas_table_exists` 傳入 `{"table_name":"TAIPEI_ARENA_202607"}`。Q2–Q6 的選月、
-選表與選欄由作答端執行。Q1 的同步 Python 與 HTTP 作答對固定表
-`TAIPEI_ARENA_202601_V2` 各發出一次 `read_cas_table`。
+選表與選欄由作答端執行。Q1 HTTP 作答對固定表 `TAIPEI_ARENA_202601_V2`
+發出一次 `read_cas_table`。
 
 將以下 MCP 設定合併進 Windows 同機的 `opencode.json`。若更換啟動埠，同步更新 URL。
 
