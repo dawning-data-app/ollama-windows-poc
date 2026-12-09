@@ -307,39 +307,14 @@ Q4 讀取 8 月，Q5 讀取 7 月。Q6 先查 1–11 月的月表是否存在。
 回報已確認的月份，以及 11/14–11/15 的租用紀錄和可租性均未知。11 月有來源時只讀該月，
 以紀錄判斷日期是否有租用，可租性仍待確認。
 
-使用 `MCPTableProbe` 呼叫唯讀 MCP，`caslib` 與服務設定一致。Q2–Q6 在作答端決定月份、
-表名、五個租用欄位及資料覆蓋。一般月表為 `TAIPEI_ARENA_2026MM`，1 月為
-`TAIPEI_ARENA_202601_V2_UTF8_BOM`。以下範例以 MCP 探針組裝同步 Q2–Q6，可省略
-`q1_handler`。
+Viya Job 以既有的 `POST /v1/answers` 送出 `Q2` 至 `Q6`。Windows LLM 使用
+非同步 MCP 探針逐張查詢，只傳 `table_name`。作答端決定月份、表名、五個租用欄位及資料覆蓋。
+一般月表為 `TAIPEI_ARENA_2026MM`，1 月為 `TAIPEI_ARENA_202601_V2_UTF8_BOM`。
+MCP Server 依自己的 `caslib` 定位資料館。 [HTTP 契約](src/viya_cron/windows_llm/presentation/http-contract.md)
 
-```python
-import os
-
-from viya_cron.windows_llm.answer_pipeline import AnswerPipeline
-from viya_cron.windows_llm.mcp_table_probe import MCPTableProbe
-from viya_cron.windows_llm.questions.q2.handler import Q2Handler
-from viya_cron.windows_llm.questions.q3.handler import Q3Handler
-from viya_cron.windows_llm.questions.q4.handler import Q4Handler
-from viya_cron.windows_llm.questions.q5.handler import Q5Handler
-from viya_cron.windows_llm.questions.q6.handler import Q6Handler
-
-probe = MCPTableProbe(
-    url="http://127.0.0.1:8766/mcp",
-    token=os.environ["VIYA_CAS_MCP_TOKEN"],
-    caslib=caslib,
-)
-pipeline = AnswerPipeline(
-    q2_handler=Q2Handler(probe, caslib=caslib),
-    q3_handler=Q3Handler(probe, caslib=caslib),
-    q4_handler=Q4Handler(probe, caslib=caslib),
-    q5_handler=Q5Handler(probe, caslib=caslib),
-    q6_handler=Q6Handler(probe, caslib=caslib),
-)
-result = pipeline.run("Q2")
-```
-
-`sources` 提供實讀表或 Q6 清冊來源，`evidence.row_sources` 可核對各列的表和當次讀取列序。
-將 `table_name` 傳給 Q2–Q6 Handler，仍可讀取使用標準作答欄位的單張表。
+內部 `sources` 提供實讀表或 Q6 清冊來源，`evidence.row_sources` 可核對各列的表名與當次讀取列序。
+以非 MCP 探針注入 `AnswerPipeline` 時，現有的單表與月表組裝仍適用。直接 CAS 查詢以
+`caslib` 定位資料館。
 
 必需月表確認缺失時回 `Indeterminate / source_missing`。傳輸、讀取或來源身分核對失敗時
 回 `Indeterminate / query_failed`。可信表的欄位缺漏或列資料無效時回
@@ -347,7 +322,21 @@ result = pipeline.run("Q2")
 `Indeterminate / insufficient_coverage`，空清冊的涵蓋起訖為空值。
 Q5 的區間代表已讀資料中的無租用紀錄日期，可租性仍待確認。
 
-### Q2–Q6 的 `python-implementation` 工作契約
+### Q2–Q6 非同步 HTTP 接線的 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | Q2–Q6 HTTP 註冊、非同步 MCP 讀表、既有判定、內部表列證據、繁中結論及端到端驗收。 |
+| `Out-Of-Scope` | Q1 改版、MCP Server 工具擴充、跨資料館查詢、CAS 匯入及寫入、提示詞和逾時設定調整、排程與部署。 |
+| `ReadOnly` | 固定題庫、Viya Client、HTTP Router、OpenCode Agent 與 Client、MCP Server、CAS Gateway、直接 CAS 探針及依賴鎖檔。 |
+| `Written` | `windows_llm/questions/arena_month_answer.py`。 |
+| `Deleted` | 同步 `mcp_table_probe.py`、其操作範例及只驗證舊客戶端 `caslib` 參數的測試。 |
+| `Modify` | 非同步探針、判定與來源型別、Q2–Q6 Handler、HTTP DI、整合測試及作答契約。 |
+| `Goal` | Viya Job 取得原題號、非空繁中結論及作答狀態，服務內部可核對表及當次列序。 |
+| `Non-Goal` | 通用表探索、跨次穩定列識別、批次 HTTP、背景作答或推斷可租性。 |
+| `TestCase` | 移除前後引用盤點、答案和查表次數、表列證據、缺表、失敗或空表、Q6 清冊、現有 HTTP 與直接 CAS 契約、完整離線回歸及實機往返。 |
+
+### 歷史紀錄｜Q2–Q6 月表讀取的 `python-implementation` 工作契約
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
@@ -421,9 +410,8 @@ opencode serve --hostname 127.0.0.1 --port 4096
 
 ### 從 Pipeline 生成繁中回答
 
-從同一 uv 專案用 `PYTHONPATH=src uv run --locked python` 執行下列範例。傳入前節組好的
-同步 `AnswerPipeline` 和 Q2–Q6 題號。呼叫端建立並關閉 `httpx.AsyncClient`，組裝
-`OpenCodeClient` 後注入 Agent。
+正式 Q2–Q6 由 Windows LLM HTTP 端點產文。以下範例適用於已注入非 MCP 探針的同步
+`AnswerPipeline`。呼叫端建立並關閉 `httpx.AsyncClient`，組裝 `OpenCodeClient` 後注入 Agent。
 120 秒是 HTTPX 請求逾時。同步查表由 `asyncio.to_thread()` 執行，Agent 作答在目前的 event loop 等待。
 
 ```python
@@ -909,8 +897,9 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 | `read_cas_table` | 非空白字串 `table_name` | `table_name`、完整原始欄名 `columns` 及原始資料列 `rows`。 |
 | `cas_table_exists` | 非空白字串 `table_name` | `table_name`、布林值 `exists`。 |
 
-成功回應省略 `caslib`，呼叫端依 `table_name` 核對回應。Q2–Q6 的同步 MCP 探針使用
-與 Server 相同的 `caslib` 設定。Q1 HTTP 路徑的來源由回傳表名及命中列識別組成。
+成功回應省略 `caslib`，Q1–Q6 的非同步探針依 `table_name` 核對回應。Q1 保留回傳表名及命中列
+識別。五個中文欄位的來源依當次列序產生 `2026-01:列序`，六欄來源沿用原有 `row_id`。
+Q2–Q6 的列證據使用表名與當次讀取列序。
 
 兩個工具都只接受 `table_name`，額外傳入 `caslib`、欄位或其他參數會在開啟 CAS session 前
 收到 MCP tool error。全表讀取保留 CAS 回傳的欄位與順序，日期時間序列化為 ISO 8601，

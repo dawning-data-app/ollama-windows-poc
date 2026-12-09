@@ -3,7 +3,7 @@
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerEvidence,
     AnswerResult,
-    AnswerSource,
+    AnswerTableSource,
     AnswerStatus,
     QuestionId,
     RentalSegment,
@@ -17,7 +17,8 @@ class Q2Handler(TableQuestionHandler):
     question_id = QuestionId.Q2
     months = ("2026-07", "2026-08")
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
+    @classmethod
+    def evaluate(cls, rows: tuple[RentalRow, ...], source: AnswerTableSource | None) -> AnswerResult:
         matches = sorted(
             (
                 row for row in rows
@@ -26,7 +27,7 @@ class Q2Handler(TableQuestionHandler):
             key=lambda row: (row.start, row.end, row.row_id),
         )
         if not matches:
-            return AnswerResult(self.question_id.value, AnswerStatus.NO_MATCH, source=source)
+            return AnswerResult(cls.question_id.value, AnswerStatus.NO_MATCH, source=source)
 
         segments = tuple(
             RentalSegment(
@@ -36,7 +37,7 @@ class Q2Handler(TableQuestionHandler):
             for row in matches
         )
         return AnswerResult(
-            self.question_id.value,
+            cls.question_id.value,
             AnswerStatus.ANSWERED,
             answer=SegmentedRentalAnswer(
                 tuple(sorted({segment.vendor for segment in segments})),

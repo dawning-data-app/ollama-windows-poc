@@ -145,10 +145,13 @@ class TableAnswerSource:
     row_id: str | None = None
 
 
+type AnswerTableSource = AnswerSource | TableAnswerSource
+
+
 @dataclass(frozen=True)
 class AnswerRowSource:
     row_id: str
-    source: AnswerSource
+    source: AnswerTableSource
     row_position: int
 
 
@@ -163,10 +166,10 @@ class AnswerResult:
     question_id: str
     status: AnswerStatus
     answer: Answer | None = None
-    source: AnswerSource | TableAnswerSource | None = None
+    source: AnswerTableSource | None = None
     reason: AnswerReason | None = None
     evidence: AnswerEvidence | None = None
-    sources: tuple[AnswerSource, ...] = ()
+    sources: tuple[AnswerTableSource, ...] = ()
 
 
 class QuestionHandler(Protocol):
@@ -176,10 +179,24 @@ class QuestionHandler(Protocol):
 
 
 @dataclass(frozen=True)
-class _MonthRows:
+class ArenaMonthRows:
     rows: tuple[RentalRow, ...]
-    sources: tuple[AnswerSource, ...]
+    sources: tuple[AnswerTableSource, ...]
     row_sources: dict[str, AnswerRowSource]
+
+    @classmethod
+    def from_tables(
+        cls, tables: list[tuple[AnswerTableSource, tuple[RentalRow, ...]]],
+    ) -> "ArenaMonthRows":
+        return cls(
+            rows=tuple(row for _, rows in tables for row in rows),
+            sources=tuple(source for source, _ in tables),
+            row_sources={
+                row.row_id: AnswerRowSource(row.row_id, source, position)
+                for source, rows in tables
+                for position, row in enumerate(rows, start=1)
+            },
+        )
 
     def with_provenance(self, result: AnswerResult) -> AnswerResult:
         evidence = result.evidence
@@ -235,22 +252,20 @@ class TableQuestionHandler(QuestionHandler, ABC):
                 question_id, AnswerStatus.INDETERMINATE, source=source,
                 reason=AnswerReason.INVALID_SOURCE_DATA,
             )
-        return self._answer(rows, source)
+        return self.evaluate(rows, source)
 
     def _handle_months(self, probe: ArenaMonthProbe) -> AnswerResult:
         data = self._read_months(probe, self.months)
         if isinstance(data, AnswerResult):
             return data
         source = data.sources[0] if len(data.sources) == 1 else None
-        return data.with_provenance(self._answer(data.rows, source))
+        return data.with_provenance(self.evaluate(data.rows, source))
 
     def _month_source(self, month: str) -> AnswerSource:
         return AnswerSource(self._caslib, ARENA_MONTH_TABLES[month])
 
-    def _read_months(self, probe: ArenaMonthProbe, months: tuple[str, ...]) -> _MonthRows | AnswerResult:
-        rows: list[RentalRow] = []
-        sources: list[AnswerSource] = []
-        row_sources: dict[str, AnswerRowSource] = {}
+    def _read_months(self, probe: ArenaMonthProbe, months: tuple[str, ...]) -> ArenaMonthRows | AnswerResult:
+        tables: list[tuple[AnswerTableSource, tuple[RentalRow, ...]]] = []
         for month in months:
             source = self._month_source(month)
             try:
@@ -265,19 +280,15 @@ class TableQuestionHandler(QuestionHandler, ABC):
                 parsed = parse_arena_month_rows(result.rows, month)
             except ValueError:
                 return self._month_failure(AnswerReason.INVALID_SOURCE_DATA, source)
-            sources.append(source)
-            rows.extend(parsed)
-            row_sources.update(
-                (row.row_id, AnswerRowSource(row.row_id, source, position))
-                for position, row in enumerate(parsed, start=1)
-            )
-        return _MonthRows(tuple(rows), tuple(sources), row_sources)
+            tables.append((source, parsed))
+        return ArenaMonthRows.from_tables(tables)
 
     def _month_failure(self, reason: AnswerReason, source: AnswerSource | None = None) -> AnswerResult:
         return AnswerResult(self.question_id.value, AnswerStatus.INDETERMINATE, source=source, reason=reason)
 
+    @classmethod
     @abstractmethod
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
+    def evaluate(cls, rows: tuple[RentalRow, ...], source: AnswerTableSource | None) -> AnswerResult:
         ...
 
 

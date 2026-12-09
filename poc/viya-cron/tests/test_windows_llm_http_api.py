@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from mcp import ClientSession, McpError
 from mcp.types import CallToolResult
 
-from viya_cron.viya_job.batch_runner import BatchWriter, QuestionFailure, run_batch
+from viya_cron.viya_job.batch_runner import BatchWriter, QuestionAnswer as BatchAnswer, QuestionFailure, run_batch
 from viya_cron.viya_job.config import WindowsLLMClientConfig
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.viya_job.windows_llm_client import WindowsLLMClient
@@ -51,6 +51,7 @@ from viya_cron.windows_llm.presentation.http_api.dependencies import (
     get_opencode_client_config,
 )
 from viya_cron.windows_llm.presentation.http_api.dependencies import providers
+from viya_cron.windows_llm.table_probe import ARENA_MONTH_TABLES, ARENA_RENTAL_COLUMNS
 
 
 _PATH = "/v1/answers"
@@ -228,7 +229,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
     def test_unregistered_question_fails_without_downstream_calls(self) -> None:
         with patch.object(providers, "open_mcp_session") as connect:
-            response = self.client.post(_PATH, headers=_HEADERS, json={"question_id": "Q2"})
+            response = self.client.post(_PATH, headers=_HEADERS, json={"question_id": "Q7"})
 
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json(), {"detail": "invalid_request"})
@@ -347,42 +348,69 @@ class WindowsLLMHTTPTests(unittest.TestCase):
             ([_ROW, _ROW | {"row_id": "second"}], "無法判定"),
         ):
             with self.subTest(label=label):
-                self.session.call_tool.return_value = CallToolResult(
+                self._mock_batch_lookups(CallToolResult(
                     content=[], structuredContent=_LOOKUP | {"rows": rows}
-                )
+                ))
                 writer = Mock(spec=BatchWriter)
 
                 summary = run_batch(client, writer)
 
+                expected = tuple(
+                    BatchAnswer(prompt.question_id, _CONCLUSION, state)
+                    for prompt, state in zip(
+                        QUESTION_PROMPTS,
+                        (label, "查無符合條件的資料", "已作答", "已作答", "已作答", "無法判定"),
+                        strict=True,
+                    )
+                )
                 self.assertEqual(summary.delivery_status, "accepted")
-                self.assertEqual(summary.questions[0].answer_state, label)
-                self.assertEqual(summary.questions[1:], tuple(
-                    QuestionFailure(prompt.question_id, "Windows LLM returned HTTP 422.", 422)
-                    for prompt in QUESTION_PROMPTS[1:]
-                ))
+                self.assertEqual(summary.questions, expected)
                 writer.write_batch.assert_called_once()
-                (row,) = writer.write_batch.call_args.args[0]
-                self.assertEqual((row.question_id, row.conclusion, row.answer_state), (
-                    "Q1", _CONCLUSION, label,
-                ))
+                (written_rows,) = writer.write_batch.call_args.args
+                self.assertEqual(
+                    tuple((row.question_id, row.conclusion, row.answer_state) for row in written_rows),
+                    tuple((answer.question_id, answer.conclusion, answer.answer_state) for answer in expected),
+                )
 
-    def test_real_client_and_batch_skip_writer_when_q1_lookup_fails(self) -> None:
-        self.session.call_tool.return_value = CallToolResult(content=[], isError=True)
+    def test_real_client_and_batch_skip_only_q1_when_its_lookup_fails(self) -> None:
+        self._mock_batch_lookups(CallToolResult(content=[], isError=True))
         client = self.make_batch_client()
         writer = Mock(spec=BatchWriter)
 
         summary = run_batch(client, writer)
 
-        self.assertEqual(summary.delivery_status, "skipped")
+        self.assertEqual(summary.delivery_status, "accepted")
         self.assertEqual(
             summary.questions[0], QuestionFailure("Q1", "Windows LLM returned HTTP 500.", 500)
         )
-        self.assertEqual(summary.questions[1:], tuple(
-            QuestionFailure(prompt.question_id, "Windows LLM returned HTTP 422.", 422)
-            for prompt in QUESTION_PROMPTS[1:]
-        ))
-        writer.write_batch.assert_not_called()
-        self.agent.generate.assert_not_awaited()
+        monthly_ids = tuple(prompt.question_id for prompt in QUESTION_PROMPTS[1:])
+        writer.write_batch.assert_called_once()
+        rows = writer.write_batch.call_args.args[0]
+        self.assertEqual(tuple(row.question_id for row in rows), monthly_ids)
+        self.assertEqual(
+            tuple(args.args[0].question_id for args in self.agent.generate.await_args_list),
+            monthly_ids,
+        )
+
+    def _mock_batch_lookups(self, q1_result: CallToolResult) -> None:
+        def lookup(tool: str, arguments: dict[str, str]) -> CallToolResult:
+            table_name = arguments["table_name"]
+            if table_name == _TABLE:
+                self.assertEqual(tool, "read_cas_table")
+                return q1_result
+
+            self.assertIn(table_name, ARENA_MONTH_TABLES.values())
+            if tool == "cas_table_exists":
+                return CallToolResult(content=[], structuredContent={
+                    "table_name": table_name, "exists": table_name != ARENA_MONTH_TABLES["2026-11"],
+                })
+
+            self.assertEqual(tool, "read_cas_table")
+            return CallToolResult(content=[], structuredContent={
+                "table_name": table_name, "columns": list(ARENA_RENTAL_COLUMNS), "rows": [],
+            })
+
+        self.session.call_tool.side_effect = lookup
 
     def make_batch_client(self) -> WindowsLLMClient:
         # Bridge wire data between the job's httpx and Starlette's httpx2 TestClient.
