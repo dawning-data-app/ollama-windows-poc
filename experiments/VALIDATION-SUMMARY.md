@@ -549,7 +549,7 @@ Q1 的 `POST /v1/answers` 與 Viya Cron 使用相同的三個成功回應欄位�
 
 | 驗收項目 | 結果與證據 |
 | --- | --- |
-| 三態跨端交付 | 通過。以正式 FastAPI 路由、Viya Client 與 `run_batch` 核對三態、CAS 中文映射及有效結果列。未註冊的 Q2–Q6 回 HTTP 422。 [跨端測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+| 三態跨端交付 | 通過。以正式 FastAPI 路由、Viya Client 與 `run_batch` 核對三態、CAS 中文映射及有效結果列。PR #48 驗收時 Q2–Q6 尚未註冊，回 HTTP 422，後續由 PR #47 接線。 [跨端測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
 | 單題錯誤與批次寫入 | 通過。Q1 來源失敗回遮蔽的 500 且零 Agent 呼叫。整批無有效列時回 `skipped`。替身回 HTTP 200 `Failed` 時，Cron 記錄 `QuestionFailure` 並略過該列，其餘有效列仍可寫入。 [批次測試](../poc/viya-cron/tests/test_viya_job_batch_runner.py) |
 | 鎖檔與離線回歸 | 通過。PR 最終提交 `58905c7` 通過 241 項完整離線測試。合併提交 `ec43853` 重跑鎖檔檢查、241 項完整離線測試及差異空白檢查。 |
 | Codex Code Review | 已審查 PR 最終提交 `58905c7`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/48#issuecomment-7546512436) |
@@ -573,6 +573,21 @@ Q1 透過具名唯讀 MCP 讀取 `TAIPEI_ARENA_202601_V2`。`Q1Handler` 讀取 `
 從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線回歸。
 
 PR #46 於 2026-12-09 18:13:43（UTC+8）合併至 `main` 並關閉。合併提交為 `4b512df`，驗收 tag 為 `viya-cron-q1-cas-e2e-v0.1.0`。 [PR #46](https://github.com/dawning-data-app/ollama-windows-poc/pull/46) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q1-cas-e2e-v0.1.0)
+
+## SAS Viya Cron Q2–Q6 非同步 HTTP 作答
+
+Viya Job 沿用 `POST /v1/answers` 呼叫 Q2–Q6。Windows LLM 透過 async MCP 逐月查詢，呼叫 `cas_table_exists` 和 `read_cas_table` 時只傳 `table_name`。服務核對回傳表名，保留當次讀取列序，以既有規則判定後交給 OpenCode 產文。HTTP 沿用 `question_id`、`conclusion`、`answer_state`。MCP Server 和直接 CAS 介面仍用 `caslib` 定位資料館。 [HTTP 契約](../poc/viya-cron/src/viya_cron/windows_llm/presentation/http-contract.md)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| Q2–Q5 月表作答 | 正式 HTTP 路由搭配 loopback MCP、合成 CAS 和 OpenCode 替身通過。Q2 讀 7、8 月，租期合計 10 天。Q3 讀 1–10 月，共 56 筆，10 月最多、共 8 筆。Q4 驗證 8/9、8/10 各兩筆重疊。Q5 驗證兩段共 11 天無租用紀錄，可租性仍待確認。 [月表往返測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| Q6 清冊與來源 | 通過。查詢 1–11 月表存在性，11 月缺表時零次全讀，回 `Indeterminate / insufficient_coverage`。11 月存在時再確認一次，只全讀該月。涵蓋清冊缺口、兩次確認間缺表、空表及當次列序。 [清冊與空表測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| 同步 MCP 退役及相容性 | 已移除同步探針。刪檔前後的引用掃描確認現行匯入、呼叫及操作範例均已遷移。直接 CAS `caslib`、非 MCP 探針注入、Q1 三態及批次略過單題失敗行為通過回歸。 [直接 CAS 測試](../poc/viya-cron/tests/test_windows_llm.py) · [跨端批次測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+| 鎖檔與完整回歸 | 合併提交 `5ca0c5c` 在 macOS arm64、CPython `3.12.12` 通過 `uv lock --offline --check` 及差異空白檢查。共 241 項測試，240 項通過，1 項 Q1 Windows 實機測試因未在 Windows 服務主機執行而跳過。 |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。Q2–Q6 經 Windows、Viya Job、真實 CAS 與 OpenCode 的實機往返，以及 Q3 是否符合 Viya Client 現行逾時，仍待驗收。
+
+PR #47 於 2026-12-09 18:21:27（UTC+8）合併至 `main` 並關閉。合併提交為 `5ca0c5c`，驗收 tag 為 `viya-cron-q2-q6-http-answer-v0.1.0`。 [PR #47](https://github.com/dawning-data-app/ollama-windows-poc/pull/47) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q2-q6-http-answer-v0.1.0)
 
 ## Local Excel POC
 

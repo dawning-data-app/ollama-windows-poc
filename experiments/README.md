@@ -100,3 +100,5 @@ PR #45 已將 Q1 的非同步 HTTP 作答接到具名唯讀 MCP 並合併至 `ma
 PR #48 已將 Q1 與 Viya Cron 的三態作答契約合併至 `main`。Q1 查表或來源驗證失敗時在產文前回 HTTP 500。Cron 收到 HTTP 200 `Failed` 時記錄單題錯誤並略過該 CAS 列。合併提交 `ec43853` 通過鎖檔檢查及 241 項完整離線回歸，標記為 `viya-cron-answer-contract-v0.1.0`。 [三態作答契約驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-與批次三態作答契約) · [PR #48](https://github.com/dawning-data-app/ollama-windows-poc/pull/48)
 
 PR #46 已將 Q1 中文 CAS 月表的欄位相容性與 Windows 實機驗收入口合併至 `main`。Mac 本機以真實 CAS、OpenCode 與 Ollama 驗證單筆 Q1 回 `200 / Q1 / Answered`。合併提交 `4b512df` 通過鎖檔檢查及 242 項離線回歸，標記為 `viya-cron-q1-cas-e2e-v0.1.0`。Windows 實機測試按預期跳過，Windows 與 Viya Job 實機往返仍待驗收。 [Q1 CAS 實機驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-cas-實機驗收) · [PR #46](https://github.com/dawning-data-app/ollama-windows-poc/pull/46)
+
+PR #47 已將 Q2–Q6 接上 Windows LLM 的 `POST /v1/answers`。非同步 MCP 只傳表名，保留內部表列證據，舊同步 MCP 探針已移除。Server 與直接 CAS 介面仍使用 `caslib` 定位資料館。合併提交 `5ca0c5c` 通過鎖檔檢查，完整回歸 240 項通過、1 項 Windows 實機測試跳過，標記為 `viya-cron-q2-q6-http-answer-v0.1.0`。Q2–Q6 實機往返及 Q3 耗時仍待驗收。 [Q2–Q6 HTTP 驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q2q6-非同步-http-作答) · [PR #47](https://github.com/dawning-data-app/ollama-windows-poc/pull/47)
