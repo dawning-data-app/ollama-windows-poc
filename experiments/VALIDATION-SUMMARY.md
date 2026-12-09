@@ -490,7 +490,7 @@ PR #41 於 2026-12-07 16:26:40（UTC+8）合併至 `main` 並關閉，合併提�
 | --- | --- |
 | MCP 工具與資料館邊界 | 通過。Loopback 核對兩個具名工具、完整原始欄列、空表欄位、表存在性、Bearer 驗證及 CAS session 清理。請求帶入其他 `caslib` 或欄位選擇時，在開啟 CAS session 前拒絕。 [MCP 服務測試](../poc/viya-cron/tests/test_mcp_server.py) |
 | Q2–Q6 月表作答 | 合成資料通過。Q2 核對 7、8 月各讀一次及合計 10 天。Q3 核對 1–10 月共 56 筆，10 月最多、共 8 筆。Q4 核對 8/9 和 8/10 各兩筆重疊。Q5 核對兩段共 11 天無租用紀錄。Q6 於 11 月缺表時全讀零張表，回報租用紀錄及可租性未知。有 11 月來源時只全讀該月。 [月表往返測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
-| Q1 相容性 | 既有同步 Python 與 Windows LLM 非同步 HTTP 呼叫仍依賴已移除的 `search_cas_table`。本機往返確認兩條路徑均回報 `Indeterminate / query_failed`，CAS session 開啟次數為零。Q1 遷移由獨立 topic 處理。 [同步測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) · [HTTP 往返測試](../poc/viya-cron/tests/test_viya_job_windows_llm_client.py) |
+| Q1 相容性 | #43 的合併快照仍有兩條 Q1 路徑依賴已移除的 `search_cas_table`。當時本機往返均回報 `Indeterminate / query_failed`，CAS session 開啟次數為零。PR #45 後續恢復非同步 HTTP 作答並退役同步舊接線。 [後續 Q1 驗收](#sas-viya-cron-q1-具名唯讀-mcp-作答) |
 | 鎖檔與離線回歸 | 通過。PR 最終提交 `0e8fca8` 通過 237 項完整離線測試。合併提交 `c16d73d` 通過 `uv lock --offline --check`、31 項 MCP 定向測試及 244 項完整離線測試。 |
 | Codex Code Review | 已完成對 PR 最終提交 `0e8fca8` 的審查，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/43#issuecomment-7477471995) |
 
@@ -509,7 +509,7 @@ PR #42 以 #43 的具名工具為基底。`read_cas_table(table_name)` 成功回
 | 鎖檔與離線回歸 | 通過。PR 最終提交 `3d19502` 與合併提交 `80a7393` 均通過 `uv lock --offline --check` 和 245 項完整離線測試。 |
 | Codex Code Review | 已完成對 PR 最終提交 `3d19502` 的審查，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/42#issuecomment-7478451611) |
 
-合併驗收使用 macOS arm64、CPython `3.12.12`、本機 MCP loopback 及 CAS 替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。合併前的真實 CAS 與本機 OpenCode 實測使用舊版搜尋工具。新版具名工具的真實 CAS 往返、Q1 遷移和 OpenCode 產文調整留待後續驗收。
+合併驗收使用 macOS arm64、CPython `3.12.12`、本機 MCP loopback 及 CAS 替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。合併前的真實 CAS 與本機 OpenCode 實測使用舊版搜尋工具。新版具名工具的真實 CAS 往返仍待驗收。Q1 遷移及 OpenCode 產文調整分別由 PR #45 與 #44 接續。 [Q1 驗收](#sas-viya-cron-q1-具名唯讀-mcp-作答)
 
 PR #42 於 2026-12-07 18:02:52（UTC+8）合併至 `main` 並關閉，合併提交為 `80a7393`，驗收 tag 為 `viya-cron-cas-mcp-omit-caslib-v0.1.0`。 [PR #42](https://github.com/dawning-data-app/ollama-windows-poc/pull/42) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-omit-caslib-v0.1.0)
 
@@ -524,9 +524,24 @@ OpenCode Server 由 `viya-cron-answer.md` 載入固定作答規則，Python Clie
 | File part 與輸入契約 | 第五組 JSON 與 file part 格式已比對 Client、Schema 及 ContextBuilder。Client 接線、檔案讀取完整性及 file part 實機驗證留待後續。合併後的 `AnswerReason` 含 `source_missing`，Agent Markdown 的原因表尚未列入。 |
 | Codex Code Review | 已完成對 PR 最終提交 `ed2a1a7` 的審查，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/44#issuecomment-7478535879) |
 
-實機案例使用合成資料，從 Python Client 驗證 OpenCode 作答。Q1 對新版具名 CAS MCP 的遷移與真實 CAS 往返留待後續驗收。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線回歸。 [本機啟動與 Q1 驗收](../poc/viya-cron/README.md#驗證-q1-結構化作答)
+實機案例使用合成資料，從 Python Client 驗證 OpenCode 作答。PR #45 後續完成 Q1 對新版具名 CAS MCP 的離線驗收。真實 CAS 往返仍待驗收。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑離線回歸。 [本機啟動與 Q1 驗收](../poc/viya-cron/README.md#驗證-q1-結構化作答) · [Q1 具名讀表驗收](#sas-viya-cron-q1-具名唯讀-mcp-作答)
 
 PR #44 於 2026-12-07 18:06:19（UTC+8）合併至 `main` 並關閉，合併提交為 `cd106d0`，驗收 tag 為 `viya-cron-opencode-agent-v0.4.0`。 [PR #44](https://github.com/dawning-data-app/ollama-windows-poc/pull/44) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-opencode-agent-v0.4.0)
+
+## SAS Viya Cron Q1 具名唯讀 MCP 作答
+
+Viya Job 經 `POST /v1/answers` 送出 Q1。非同步服務以 `read_cas_table(table_name)` 讀取 `TAIPEI_ARENA_202601_V2`，再把資料列與 `TableAnswerSource` 交由 `Q1Handler` 判定。Handler 核對活動全名及租期是否與 2026 年 1 月重疊，保留原始起訖日。內部來源含表名及命中列的原始 `row_id`。HTTP 維持 `question_id`、`conclusion`、`answer_state`。 [Q1 操作說明](../poc/viya-cron/README.md#q1-透過本機唯讀-mcp-作答) · [HTTP 契約](../poc/viya-cron/src/viya_cron/windows_llm/presentation/http-contract.md)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| HTTP／MCP loopback | 通過。正式 HTTP 路由與 MCP Server 使用合成 CAS 資料及 OpenCode 替身。單次 Q1 請求只傳 `table_name`，觸發一次 `table.fetch` 和一次 `Q1Handler.handle()`。判定結果為用心音樂國際有限公司、娛樂、2026-01-05 至 2026-01-11，並可核對表名與原始列 ID。 [往返測試](../poc/viya-cron/tests/test_viya_job_windows_llm_client.py) |
+| 判定與既有呼叫端 | 通過。核對活動全名、跨月日期邊界、零筆、多筆及無效資料。涵蓋 Q2–Q6 單表及月表組裝、HTTP 驗證與 OpenCode 結構化結論的回歸。 [Q1 判定測試](../poc/viya-cron/tests/test_answer_pipeline.py) · [Q2–Q6 測試](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) · [HTTP 測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `83f74c8` 及合併提交 `42bd020` 均通過鎖檔檢查、237 項完整離線測試與差異空白檢查。 |
+| Codex Code Review | 已審查 PR 最終提交 `83f74c8`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/45#issuecomment-7544070157) |
+
+合併驗收使用 macOS arm64、CPython `3.12.12`、本機 loopback 與替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。真實 CAS 與 Viya Job 往返仍待唯讀驗收，待核對事項包括表的讀取權限、六個必要欄位、日期格式和穩定的文字 `row_id`。
+
+PR #45 於 2026-12-09 15:42:49（UTC+8）合併至 `main`，隨後關閉。合併提交為 `42bd020`，驗收 tag 為 `viya-cron-q1-mcp-answer-v0.2.0`。 [PR #45](https://github.com/dawning-data-app/ollama-windows-poc/pull/45) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q1-mcp-answer-v0.2.0)
 
 ## Local Excel POC
 
