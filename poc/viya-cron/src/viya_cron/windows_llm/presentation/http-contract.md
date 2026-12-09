@@ -31,8 +31,9 @@ Content-Type: application/json
 路由驗證請求格式後，等待 `QuestionProcessor.run(question_id)`，並從 `QuestionAnswer` 取得判定結果與結論。正式的 `get_question_processor` 註冊 Q1–Q6。未註冊題號回 `422`，MCP 與 OpenCode 呼叫次數均為零。
 
 Q1 開始作答後才開啟 MCP session，呼叫 `read_cas_table` 時只傳固定表名 `TAIPEI_ARENA_202601_V2`。
-MCP Server 依自己的設定選擇資料館。HTTP 作答端核對回應表名，內部來源包含 `table_name`，
-命中一筆時再附上該列原始 `row_id`。入站認證或請求驗證失敗時，MCP 與 OpenCode 的呼叫次數均為零。
+MCP Server 依自己的設定選擇資料館。HTTP 作答端核對回應表名，內部來源包含 `table_name`。
+Q1 接受 CAS 月表的五個中文欄位，將租期轉成 `YYYY-MM-DD`，並按當次讀取列序產生 `2026-01:列序`。
+六欄資料沿用原有的 `row_id`。入站認證或請求驗證失敗時，MCP 與 OpenCode 的呼叫次數均為零。
 Q1 查表逾時、表名或回應結構不符、缺少必要來源欄位等失敗會在呼叫 OpenCode 前回 HTTP `500`。
 有相關資料而證據不足時回 `Indeterminate`，例如有多筆符合紀錄。
 

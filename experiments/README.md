@@ -95,6 +95,8 @@ PR #42 已將具名唯讀 CAS MCP 成功回應移除 `caslib` 的變更合併至
 
 PR #44 已將 OpenCode 結構化作答合併至 `main`。Server 載入具名 Agent Markdown，Python Client 送出 JSON Schema 並驗證 `state` 與 `answer`，Q1 對外沿用既有 HTTP 契約。合併提交 `cd106d0` 通過鎖檔檢查及 247 項完整離線回歸，標記為 `viya-cron-opencode-agent-v0.4.0`。本機 OpenCode 與 Ollama 重跑五組合成 inline 案例均通過。File part 仍為規劃範例。 [結構化作答驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-opencode-結構化作答) · [PR #44](https://github.com/dawning-data-app/ollama-windows-poc/pull/44)
 
-PR #45 已將 Q1 的非同步 HTTP 作答接到具名唯讀 MCP 並合併至 `main`。服務只傳表名讀取一次，由 `Q1Handler` 判定並保留表名與原始列 ID。合併提交 `42bd020` 通過鎖檔檢查及 237 項完整離線回歸，標記為 `viya-cron-q1-mcp-answer-v0.2.0`。真實 CAS 與 Viya Job 往返仍待唯讀驗收。 [Q1 具名讀表驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-具名唯讀-mcp-作答) · [PR #45](https://github.com/dawning-data-app/ollama-windows-poc/pull/45)
+PR #45 已將 Q1 的非同步 HTTP 作答接到具名唯讀 MCP 並合併至 `main`。服務只傳表名讀取一次，由 `Q1Handler` 判定並保留表名與原始列 ID。合併提交 `42bd020` 通過鎖檔檢查及 237 項完整離線回歸，標記為 `viya-cron-q1-mcp-answer-v0.2.0`。Q1 單題的真實 CAS 往返由 PR #46 在 Mac 補驗。 [Q1 具名讀表驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-具名唯讀-mcp-作答) · [PR #45](https://github.com/dawning-data-app/ollama-windows-poc/pull/45)
 
 PR #48 已將 Q1 與 Viya Cron 的三態作答契約合併至 `main`。Q1 查表或來源驗證失敗時在產文前回 HTTP 500。Cron 收到 HTTP 200 `Failed` 時記錄單題錯誤並略過該 CAS 列。合併提交 `ec43853` 通過鎖檔檢查及 241 項完整離線回歸，標記為 `viya-cron-answer-contract-v0.1.0`。 [三態作答契約驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-與批次三態作答契約) · [PR #48](https://github.com/dawning-data-app/ollama-windows-poc/pull/48)
+
+PR #46 已將 Q1 中文 CAS 月表的欄位相容性與 Windows 實機驗收入口合併至 `main`。Mac 本機以真實 CAS、OpenCode 與 Ollama 驗證單筆 Q1 回 `200 / Q1 / Answered`。合併提交 `4b512df` 通過鎖檔檢查及 242 項離線回歸，標記為 `viya-cron-q1-cas-e2e-v0.1.0`。Windows 實機測試按預期跳過，Windows 與 Viya Job 實機往返仍待驗收。 [Q1 CAS 實機驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1-cas-實機驗收) · [PR #46](https://github.com/dawning-data-app/ollama-windows-poc/pull/46)

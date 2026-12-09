@@ -14,6 +14,11 @@ from viya_cron.windows_llm.answer_pipeline import (
     RentalAnswer,
     TableAnswerSource,
 )
+from viya_cron.windows_llm.table_probe import (
+    ARENA_RENTAL_COLUMNS,
+    arena_month_frame,
+    normalize_arena_date,
+)
 
 Q1_KEYWORD = "2026Energy演唱會"
 _MONTH_START = date(2026, 1, 1)
@@ -43,6 +48,14 @@ class Q1Handler(QuestionHandler):
 
 def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
     question_id = QuestionId.Q1.value
+    source_columns = set(rows.columns)
+    arena_columns = (
+        not set(_COLUMNS).issubset(source_columns)
+        and rows.columns.is_unique
+        and ARENA_RENTAL_COLUMNS.keys() <= source_columns
+    )
+    if arena_columns:
+        rows = arena_month_frame(rows, _MONTH_START.isoformat()[:7])
     if not set(_COLUMNS).issubset(rows.columns):
         raise ValueError("Q1 source is missing required columns.")
     candidates = rows.loc[:, list(_COLUMNS)]
@@ -59,6 +72,9 @@ def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
             continue
 
         try:
+            if arena_columns:
+                rental_start = normalize_arena_date(rental_start)
+                rental_end = normalize_arena_date(rental_end)
             start = _parse_iso_date(rental_start)
             end = _parse_iso_date(rental_end)
             if start > end:
