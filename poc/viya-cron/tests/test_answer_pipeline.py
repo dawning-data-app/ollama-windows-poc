@@ -128,7 +128,9 @@ class Q1HandlerTests(unittest.TestCase):
         for rows in (
             [],
             [{**_ROW, "event": "其他活動", "rental_start": "unused"}],
+            [{**_ROW, "event": " 2026Energy演唱會"}],
             [{**_ROW, "rental_start": "2025-12-01", "rental_end": "2025-12-31"}],
+            [{**_ROW, "event": None, "rental_start": "2026-02-01", "rental_end": "2026-02-02"}],
         ):
             with self.subTest(rows=rows):
                 self.assertEqual(
@@ -141,8 +143,23 @@ class Q1HandlerTests(unittest.TestCase):
             table = DataFrame([_ROW]).drop(columns=column)
             for rows in (table, table.iloc[:0]):
                 with self.subTest(column=column, row_count=len(rows)):
+                    with self.assertRaisesRegex(ValueError, "missing required columns"):
+                        Q1Handler(rows, source=_SOURCE).handle()
+
+    def test_unidentified_candidate_requires_relevant_evidence(self) -> None:
+        for changes in (
+            {"event": " "},
+            {"event": None, "rental_start": "unknown"},
+            {"event": 42, "rental_end": "2025-12-31"},
+        ):
+            with self.subTest(changes=changes):
+                unidentified = {**_ROW, **changes}
+                with self.assertRaisesRegex(ValueError, "candidate event is relevant"):
+                    Q1Handler(DataFrame([unidentified]), source=_SOURCE).handle()
+
+                for records in ([_ROW, unidentified], [unidentified, _ROW]):
                     self.assertEqual(
-                        Q1Handler(rows, source=_SOURCE).handle(),
+                        Q1Handler(DataFrame(records), source=_SOURCE).handle(),
                         AnswerResult(
                             "Q1", AnswerStatus.INDETERMINATE, source=_SOURCE,
                             reason=AnswerReason.INVALID_SOURCE_DATA,

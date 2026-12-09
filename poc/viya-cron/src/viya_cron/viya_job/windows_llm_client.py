@@ -12,7 +12,6 @@ class AnswerState(str, Enum):
     ANSWERED = "Answered"
     NO_MATCH = "NoMatch"
     INDETERMINATE = "Indeterminate"
-    FAILED = "Failed"
 
     __str__ = str.__str__
 
