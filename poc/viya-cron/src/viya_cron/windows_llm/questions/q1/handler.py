@@ -1,4 +1,4 @@
-"""Answer Q1 from one approved CAS table."""
+"""Evaluate Q1 using the rows and source returned by the MCP read."""
 
 from dataclasses import replace
 from datetime import date
@@ -8,14 +8,11 @@ from pandas import DataFrame
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerReason,
     AnswerResult,
-    AnswerSource,
     AnswerStatus,
-    QuestionHandler,
     QuestionId,
     RentalAnswer,
     TableAnswerSource,
 )
-from viya_cron.windows_llm.table_probe import TableProbe
 
 Q1_KEYWORD = "2026Energy演唱會"
 _MONTH_START = date(2026, 1, 1)
@@ -32,29 +29,13 @@ def _parse_iso_date(value: object) -> date:
     return parsed
 
 
-class Q1Handler(QuestionHandler):
-    def __init__(self, probe: TableProbe, *, caslib: str, table_name: str) -> None:
-        self._probe = probe
-        self._caslib = caslib
-        self._table_name = table_name
-
-    def handle(self) -> AnswerResult:
-        try:
-            lookup = self._probe.probe(
-                caslib=self._caslib, table_name=self._table_name, keyword=Q1_KEYWORD
-            )
-        except Exception:
-            return q1_query_failed()
-        return evaluate_q1(lookup.matched_rows, source=AnswerSource(lookup.caslib, lookup.table_name))
-
-
 def q1_query_failed() -> AnswerResult:
     return AnswerResult(
         QuestionId.Q1.value, AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED
     )
 
 
-def evaluate_q1(rows: DataFrame, *, source: AnswerSource | TableAnswerSource) -> AnswerResult:
+def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
     question_id = QuestionId.Q1.value
     if not set(_COLUMNS).issubset(rows.columns):
         return AnswerResult(

@@ -280,55 +280,21 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 ## Windows LLM 的 Q1 作答
 
-同步 Python 透過直接 SWAT 探針讀取呼叫端指定的核准表。Q1 從 `event` 欄找候選資料，再核對完整活動名稱 `2026Energy演唱會`。租期只要涵蓋 2026 年 1 月任一天即符合，回傳原始起訖日與同次查詢的來源。合成表使用 `event`、`vendor`、`event_type`、`rental_start`、`rental_end`、`row_id`，日期為 `YYYY-MM-DD`，列 ID 為表內唯一且穩定的非空字串。
-
-```python
-from viya_cron.windows_llm.adapter import Adapter
-from viya_cron.windows_llm.answer_pipeline import AnswerPipeline
-from viya_cron.windows_llm.questions.q1.handler import Q1Handler
-from viya_cron.windows_llm.searcher import Searcher
-from viya_cron.windows_llm.table_probe import CASTableProbe
-
-# reader 由呼叫端提供，可使用合成 Reader 離線驗收。
-probe = CASTableProbe(Adapter(reader), Searcher(columns=("event",)))
-pipeline = AnswerPipeline(Q1Handler(probe, caslib=caslib, table_name=table_name))
-result = pipeline.run("Q1")
-```
-
-| 狀態 | 結果 |
-| --- | --- |
-| `Answered` | 廠商、活動類型、租用起訖日，以及 caslib、表名與列 ID。 |
-| `NoMatch` | 查無符合的紀錄，回傳 caslib 與表名。 |
-| `Indeterminate` | 查詢失敗、來源資料不足或多筆符合，附原因。查詢已回傳時附 caslib 與表名。 |
-| `Failed` | 無效題號或題號尚未實作，保留原始題號並附原因。查表次數為零。 |
-
-| 欄位 | `python-implementation` topic 邊界 |
-| --- | --- |
-| `In-Scope` | 題號分派、Q1 固定單表唯讀查詢、活動與月份核對、答案與來源組裝、離線驗收及本機審查圖件。 |
-| `Out-Of-Scope` | Q2–Q6 作答、動態選表、模型生成、HTTPS／MCP 接線、排程、實機 CAS 驗收、結果回寫及部署。 |
-| `ReadOnly` | 固定題庫、`TableProbe`、`Adapter`、`Searcher`、CAS 存取及 session 管理、HTTPS 契約、設定、依賴與鎖檔。 |
-| `Written` | `src/viya_cron/windows_llm/answer_pipeline.py`、`src/viya_cron/windows_llm/questions/q1/handler.py`、`tests/test_answer_pipeline.py`。審查圖件存於 repo 外。 |
-| `Deleted` | 無。 |
-| `Modify` | 本頁的 Q1 作答專節。 |
-| `Goal` | 由 `run("Q1")` 取得可追溯的答案，或取得可區分的查詢結果與原因。 |
-| `Non-Goal` | 通用問答框架、遠端服務、正式業務表接線及資料遷移。 |
-| `TestCase` | 用合成 Reader 和既有 `CASTableProbe` 驗證四種結果、表與列來源、月份邊界、失敗時的查表次數與完整離線回歸。 |
-
-```sh
-PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
-```
+Q1 由 Windows LLM 的非同步 HTTP 作答服務處理。同步 `AnswerPipeline` 可獨立組裝
+Q2–Q6，收到 Q1 時回 `Failed / unsupported_question_id`。
 
 ### Q1 透過本機唯讀 MCP 作答
 
 Viya Job 經 `POST /v1/answers` 觸發 Windows LLM 的非同步 Q1。作答端以
-`read_cas_table(table_name)` 讀取固定表 `TAIPEI_ARENA_202601_V2`，依完整活動名稱與
-2026 年 1 月租期判定。內部來源以 `table_name` 和命中列的原始 `row_id` 表示，HTTP 回應包含
+`read_cas_table(table_name)` 讀取固定表 `TAIPEI_ARENA_202601_V2`，依完整活動名稱
+`2026Energy演唱會` 與 2026 年 1 月租期判定，保留原始起訖日。內部來源以 `table_name`
+和命中列的原始 `row_id` 表示，HTTP 回應包含
 `question_id`、`conclusion`、`answer_state`。 [呼叫契約](src/viya_cron/windows_llm/presentation/http-contract.md)
 
-MCP 的零筆回應用 `columns` 提供欄位證據。若缺少必要欄位，作答流程保留表名並回
-`Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗回
-`Indeterminate / query_failed`。同步 Python Q1 的 MCP 接線已退役，直接 SWAT 的
-Python 組裝範例見上節。
+必要欄位為 `event`、`vendor`、`event_type`、`rental_start`、`rental_end` 與 `row_id`。
+日期使用 `YYYY-MM-DD`，表內列 ID 為穩定的非空字串。MCP 用 `columns` 提供零筆時的欄位證據。
+缺少必要欄位時保留表名並回 `Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗時回
+`Indeterminate / query_failed`。
 
 ## Windows LLM 的 Q2–Q6 作答
 
@@ -339,8 +305,7 @@ Q4 讀取 8 月，Q5 讀取 7 月。Q6 先查 1–11 月的月表是否存在。
 
 使用 `MCPTableProbe` 呼叫唯讀 MCP，`caslib` 與服務設定一致。Q2–Q6 在作答端決定月份、
 表名、五個租用欄位及資料覆蓋。一般月表為 `TAIPEI_ARENA_2026MM`，1 月為
-`TAIPEI_ARENA_202601_V2_UTF8_BOM`。以下組裝沿用應用程式獨立提供的 `q1_handler`，
-並以新版 MCP 探針執行 Q2–Q6。
+`TAIPEI_ARENA_202601_V2_UTF8_BOM`。以下範例以 MCP 探針組裝同步 Q2–Q6。
 
 ```python
 import os
@@ -359,7 +324,6 @@ probe = MCPTableProbe(
     caslib=caslib,
 )
 pipeline = AnswerPipeline(
-    q1_handler,
     q2_handler=Q2Handler(probe, caslib=caslib),
     q3_handler=Q3Handler(probe, caslib=caslib),
     q4_handler=Q4Handler(probe, caslib=caslib),
@@ -390,7 +354,7 @@ Q5 的區間代表已讀資料中的無租用紀錄日期，可租性仍待確�
 | `Modify` | Q2–Q6 Handler、Pipeline、讀表介面、MCP 服務與探針、合成與 loopback 測試及本頁。 |
 | `Goal` | 依題意讀取對應月表，交付可核對的答案、來源或判定原因。 |
 | `Non-Goal` | 通用表探索、跨次穩定列識別、從租用紀錄推斷場地可租性。 |
-| `TestCase` | 五題答案、月份與全讀次數、來源、空表、缺表、權限或讀取失敗、Q6 涵蓋，兩個新版工具、原始欄位、單一資料館與舊 Q1 呼叫的錯誤回報。 |
+| `TestCase` | 五題答案、月份與全讀次數、來源、空表、缺表、權限或讀取失敗、Q6 涵蓋，兩個新版工具、原始欄位、單一資料館及同步 Q1 回報未支援。 |
 
 ```sh
 PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
@@ -398,7 +362,7 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 ## Windows LLM 的 OpenCode 繁中作答
 
-使用 OpenCode v1.19.5 的本機 Server API。呼叫端提供 `AnswerPipeline` 的結果與對應的固定題文，
+使用 OpenCode v1.19.5 的本機 Server API。呼叫端提供 `AnswerResult` 與對應的固定題文，
 `OpenCodeAgent` 將它們轉成自然的繁體中文，原有的 `AnswerResult` 仍可供呼叫端核對來源。
 固定作答規則由 OpenCode 載入 `viya-cron-answer` Agent Markdown。Python Client 傳送題文、題號、
 判定狀態、答案與原因，並透過原生 `json_schema` 要求 `state` 和 `answer`。模型使用
@@ -453,7 +417,8 @@ opencode serve --hostname 127.0.0.1 --port 4096
 ### 從 Pipeline 生成繁中回答
 
 從同一 uv 專案用 `PYTHONPATH=src uv run --locked python` 執行下列範例。傳入前節組好的
-`AnswerPipeline` 和指定題號。呼叫端建立並關閉 `httpx.AsyncClient`，組裝 `OpenCodeClient` 後注入 Agent。
+同步 `AnswerPipeline` 和 Q2–Q6 題號。呼叫端建立並關閉 `httpx.AsyncClient`，組裝
+`OpenCodeClient` 後注入 Agent。
 120 秒是 HTTPX 請求逾時。同步查表由 `asyncio.to_thread()` 執行，Agent 作答在目前的 event loop 等待。
 
 ```python
@@ -545,15 +510,15 @@ Viya Client 經 `POST /v1/answers` 呼叫 Q1。路由等待共用的 `QuestionPr
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
-| `In-Scope` | 非同步題號分派與 Q1 註冊、固定 Q1 定義、具名 MCP 查表、共用判定、OpenCode 產文、三欄契約及本機驗收。 |
+| `In-Scope` | 非同步題號分派與 Q1 註冊、具名 MCP 查表、共用判定、OpenCode 產文、三欄契約、同步 Q1 退役及本機驗收。 |
 | `Out-Of-Scope` | MCP Server 具名工具與授權、動態選表、Q2–Q6 HTTP 接線、提示詞改版、CAS 回寫、正式 CAS 資料驗收、排程、跨主機 HTTPS 與部署。 |
-| `ReadOnly` | 固定題庫、Viya Client、同步 `MCPTableProbe` 與 `AnswerPipeline`、OpenCode Agent 與 Client、MCP Server、CAS 整合及依賴鎖定。 |
+| `ReadOnly` | 固定題庫、Viya Client、Q2–Q6 的讀表規則、OpenCode Agent 與 Client、MCP Server、CAS 整合及依賴鎖定。 |
 | `Written` | Windows LLM 的 `question_processor.py`、`async_mcp_table_probe.py` 與 `questions/q1/async_answer.py`。 |
-| `Deleted` | 無。 |
-| `Modify` | Q1 handler、HTTP router、套件匯出、resource providers、HTTP 契約、兩支 HTTP／Viya Client 測試及本頁。 |
+| `Deleted` | 同步 `Q1Handler` 與 `AnswerPipeline` 的 Q1 註冊參數。 |
+| `Modify` | Q1 判定、同步 `AnswerPipeline`、HTTP 接線及契約、作答回歸與本頁。 |
 | `Goal` | Viya Cron 在同一次 HTTP 回應取得原題號、非空白繁中結論與 `Answered`、`NoMatch` 或 `Indeterminate`。 |
 | `Non-Goal` | 通用問答、批次作答、背景作業、資料遷移及 MatchRows artifact。 |
-| `TestCase` | 三種狀態、具名查詢參數與來源、MCP 與 OpenCode 失敗、無效或未註冊題號零下游呼叫、同一路由注入 Q2 替身、同步回歸及真實服務往返。 |
+| `TestCase` | 三種狀態、具名查詢參數與來源、MCP 與 OpenCode 失敗、無效或未註冊題號零下游呼叫、同一路由注入 Q2 替身、同步 Q1 未支援、Q2–Q6 回歸及真實服務往返。 |
 
 ### OpenCode Agent 的 `python-implementation` 工作契約
 
