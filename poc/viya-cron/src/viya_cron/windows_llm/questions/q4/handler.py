@@ -6,7 +6,7 @@ from datetime import date, timedelta
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerEvidence,
     AnswerResult,
-    AnswerSource,
+    AnswerTableSource,
     AnswerStatus,
     OverlapDay,
     OverlapsAnswer,
@@ -21,7 +21,8 @@ class Q4Handler(TableQuestionHandler):
     question_id = QuestionId.Q4
     months = ("2026-08",)
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
+    @classmethod
+    def evaluate(cls, rows: tuple[RentalRow, ...], source: AnswerTableSource | None) -> AnswerResult:
         bookings: dict[date, list[RentalRecord]] = defaultdict(list)
         for row in rows:
             if row.source_month != "2026-08":
@@ -36,7 +37,7 @@ class Q4Handler(TableQuestionHandler):
             if len(records) >= 2
         )
         return AnswerResult(
-            self.question_id.value,
+            cls.question_id.value,
             AnswerStatus.ANSWERED,
             answer=OverlapsAnswer(overlaps),
             source=source,

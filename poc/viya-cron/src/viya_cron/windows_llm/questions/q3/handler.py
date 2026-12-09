@@ -5,7 +5,7 @@ from collections import Counter
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerEvidence,
     AnswerResult,
-    AnswerSource,
+    AnswerTableSource,
     AnswerStatus,
     QuestionId,
     RentalCountsAnswer,
@@ -18,12 +18,13 @@ class Q3Handler(TableQuestionHandler):
     question_id = QuestionId.Q3
     months = POC_SOURCE_MONTHS
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
+    @classmethod
+    def evaluate(cls, rows: tuple[RentalRow, ...], source: AnswerTableSource | None) -> AnswerResult:
         month_counts = Counter(row.source_month for row in rows)
         by_month = {month: month_counts[month] for month in POC_SOURCE_MONTHS}
         peak_count = max(by_month.values())
         return AnswerResult(
-            self.question_id.value,
+            cls.question_id.value,
             AnswerStatus.ANSWERED,
             answer=RentalCountsAnswer(
                 dict(sorted(Counter(row.event_type for row in rows).items())),

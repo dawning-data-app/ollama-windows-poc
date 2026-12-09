@@ -260,7 +260,7 @@ class WindowsLLMClientLoopbackTests(unittest.IsolatedAsyncioTestCase):
             agent.generate.assert_not_awaited()
 
             with self.assertRaises(WindowsLLMClientError) as invalid:
-                await asyncio.to_thread(client.answer, "Q2")
+                await asyncio.to_thread(client.answer, "Q7")
             self.assertEqual(invalid.exception.status_code, 422)
             provider.connect.assert_not_called()
             agent.generate.assert_not_awaited()

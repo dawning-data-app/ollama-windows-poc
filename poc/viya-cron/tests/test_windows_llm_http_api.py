@@ -219,7 +219,7 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
     def test_unregistered_question_fails_without_downstream_calls(self) -> None:
         with patch.object(providers, "open_mcp_session") as connect:
-            response = self.client.post(_PATH, headers=_HEADERS, json={"question_id": "Q2"})
+            response = self.client.post(_PATH, headers=_HEADERS, json={"question_id": "Q7"})
 
         self.assertEqual(response.status_code, 422)
         self.assertEqual(response.json(), {"detail": "invalid_request"})

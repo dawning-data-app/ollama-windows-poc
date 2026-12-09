@@ -18,7 +18,12 @@ from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
 from viya_cron.windows_llm.question_processor import QuestionProcessor
+from viya_cron.windows_llm.questions.arena_month_answer import ArenaMonthAnswerService
 from viya_cron.windows_llm.questions.q1.async_answer import Q1AnswerService
+from viya_cron.windows_llm.questions.q2.handler import Q2Handler
+from viya_cron.windows_llm.questions.q3.handler import Q3Handler
+from viya_cron.windows_llm.questions.q4.handler import Q4Handler
+from viya_cron.windows_llm.questions.q5.handler import Q5Handler
 
 from .config import (
     MCPClientConfig,
@@ -79,4 +84,12 @@ def get_question_processor(
 ) -> QuestionProcessor:
     probe = AsyncMCPTableProbe(open_session=partial(open_mcp_session, config), timeout=config.timeout)
     q1 = Q1AnswerService(probe, agent)
-    return QuestionProcessor({QuestionId.Q1.value: q1.answer})
+    monthly = ArenaMonthAnswerService(probe, agent)
+    return QuestionProcessor({
+        QuestionId.Q1.value: q1.answer,
+        QuestionId.Q2.value: partial(monthly.answer, Q2Handler),
+        QuestionId.Q3.value: partial(monthly.answer, Q3Handler),
+        QuestionId.Q4.value: partial(monthly.answer, Q4Handler),
+        QuestionId.Q5.value: partial(monthly.answer, Q5Handler),
+        QuestionId.Q6.value: monthly.answer_coverage,
+    })

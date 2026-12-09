@@ -7,7 +7,7 @@ from itertools import groupby
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerEvidence,
     AnswerResult,
-    AnswerSource,
+    AnswerTableSource,
     AnswerStatus,
     QuestionId,
     TableQuestionHandler,
@@ -21,7 +21,8 @@ class Q5Handler(TableQuestionHandler):
     question_id = QuestionId.Q5
     months = ("2026-07",)
 
-    def _answer(self, rows: tuple[RentalRow, ...], source: AnswerSource | None) -> AnswerResult:
+    @classmethod
+    def evaluate(cls, rows: tuple[RentalRow, ...], source: AnswerTableSource | None) -> AnswerResult:
         july_rows = tuple(row for row in rows if row.source_month == "2026-07")
         booked = {
             day for row in july_rows
@@ -35,7 +36,7 @@ class Q5Handler(TableQuestionHandler):
                     date(2026, 7, days[0]).isoformat(), date(2026, 7, days[-1]).isoformat(), len(days),
                 ))
         return AnswerResult(
-            self.question_id.value,
+            cls.question_id.value,
             AnswerStatus.ANSWERED,
             answer=UncoveredAnswer(tuple(gaps), sum(gap.days for gap in gaps)),
             source=source,
