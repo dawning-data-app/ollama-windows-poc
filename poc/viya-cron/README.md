@@ -109,7 +109,7 @@ app = bootstrap_app(
 
 需要直接提供入站 token 時，可呼叫
 `create_app(api_token=..., opencode_client_config=..., mcp_client_config=...)`。
-HTTP 作答端使用 MCP 的回傳表名與原始列 ID 作為內部來源。
+HTTP 作答端使用 MCP 的回傳表名與命中列識別作為內部來源。
 
 | 欄位 | Topic 邊界 |
 | --- | --- |
@@ -288,11 +288,12 @@ Q1 由 Windows LLM 的非同步 HTTP 作答服務讀表，再由 `Q1Handler` 判
 Viya Job 經 `POST /v1/answers` 觸發 Windows LLM 的非同步 Q1。作答端以
 `read_cas_table(table_name)` 讀取固定表 `TAIPEI_ARENA_202601_V2`，依完整活動名稱
 `2026Energy演唱會` 與 2026 年 1 月租期判定，保留原始起訖日。內部來源以 `table_name`
-和命中列的原始 `row_id` 表示，HTTP 回應包含
+和命中列的 `row_id` 表示，HTTP 回應包含
 `question_id`、`conclusion`、`answer_state`。 [呼叫契約](src/viya_cron/windows_llm/presentation/http-contract.md)
 
-必要欄位為 `event`、`vendor`、`event_type`、`rental_start`、`rental_end` 與 `row_id`。
-日期使用 `YYYY-MM-DD`，表內列 ID 為穩定的非空字串。MCP 用 `columns` 提供零筆時的欄位證據。
+CAS 月表使用 `活動名稱`、`廠商`、`活動類型`、`租用起始日`、`租用結束日`。
+Q1 將租期轉成 `YYYY-MM-DD`，並以 `2026-01:列序` 識別當次讀取的列。
+既有六欄資料沿用原有欄名、ISO 日期與非空文字 `row_id`。MCP 用 `columns` 提供零筆時的欄位證據。
 缺少必要欄位時保留表名並回 `Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗時回
 `Indeterminate / query_failed`。
 
@@ -906,7 +907,7 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 | `cas_table_exists` | 非空白字串 `table_name` | `table_name`、布林值 `exists`。 |
 
 成功回應省略 `caslib`，呼叫端依 `table_name` 核對回應。Q2–Q6 的同步 MCP 探針使用
-與 Server 相同的 `caslib` 設定。Q1 HTTP 路徑的來源由回傳表名及原始列 ID 組成。
+與 Server 相同的 `caslib` 設定。Q1 HTTP 路徑的來源由回傳表名及命中列識別組成。
 
 兩個工具都只接受 `table_name`，額外傳入 `caslib`、欄位或其他參數會在開啟 CAS session 前
 收到 MCP tool error。全表讀取保留 CAS 回傳的欄位與順序，日期時間序列化為 ISO 8601，

@@ -30,6 +30,7 @@ from viya_cron.windows_llm.opencode_agent.schema import AgentResponseSchema
 from viya_cron.windows_llm.presentation.http_api import MCPClientConfig, OpenCodeClientConfig, create_app
 from viya_cron.windows_llm.presentation.http_api.dependencies import providers
 from viya_cron.windows_llm.question_processor import QuestionAnswer, QuestionProcessor
+from viya_cron.windows_llm.table_probe import arena_month_frame, mcp_table_frame, normalize_arena_date
 
 
 _TABLE = "TAIPEI_ARENA_202601_V2"
@@ -194,15 +195,17 @@ class Q1WindowsE2ETests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(payload, dict, "MCP could not read or return the CAS table")
         self.assertEqual(set(payload), fields.keys())
         self.assertEqual(payload["table_name"], _TABLE)
-        self.assertIsInstance(payload["columns"], list)
-        self.assertTrue(_COLUMNS.issubset(payload["columns"]), "CAS is missing required Q1 columns")
-        self.assertIsInstance(payload["rows"], list)
+        frame = mcp_table_frame(payload["rows"], payload["columns"])
+        arena_columns = not _COLUMNS.issubset(frame.columns)
+        if arena_columns:
+            frame = arena_month_frame(frame, "2026-01")
         matched_rows = []
-        for row in payload["rows"]:
-            self.assertIsInstance(row, dict)
-            if row.get("event") != _EVENT:
+        for row in frame.to_dict(orient="records"):
+            if row["event"] != _EVENT:
                 continue
-            self.assertTrue(_COLUMNS.issubset(row), "The Q1 row is missing CAS values")
+            if arena_columns:
+                row["rental_start"] = normalize_arena_date(row["rental_start"])
+                row["rental_end"] = normalize_arena_date(row["rental_end"])
             start = self._parse_date(row["rental_start"], "rental_start")
             end = self._parse_date(row["rental_end"], "rental_end")
             self.assertLessEqual(start, end, "The CAS rental range is reversed")
@@ -215,14 +218,14 @@ class Q1WindowsE2ETests(unittest.IsolatedAsyncioTestCase):
             _EXPECTED_ANSWER,
         )
         row_id = row["row_id"]
-        self.assertTrue(isinstance(row_id, str) and row_id.strip(), "CAS row_id must be nonblank text")
+        self.assertTrue(isinstance(row_id, str) and row_id.strip(), "Q1 row_id must be nonblank text")
         self.assertIsNotNone(observation.decision, "The formal Q1 decision did not return")
         decision = observation.decision.result
         self.assertEqual(decision.status, AnswerStatus.ANSWERED)
         self.assertEqual(decision.answer, _EXPECTED_ANSWER)
         self.assertTrue(
             decision.source == TableAnswerSource(_TABLE, row_id),
-            "Q1 must preserve the original CAS table and row_id from this request",
+            "Q1 must carry the table and the matched row ID from this request",
         )
 
     def _parse_date(self, value: object, field_name: str) -> date:

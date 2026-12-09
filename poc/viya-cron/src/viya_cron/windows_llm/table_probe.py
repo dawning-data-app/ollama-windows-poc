@@ -96,23 +96,26 @@ class RentalRow:
     source_month: str
 
 
-def parse_arena_month_rows(frame: DataFrame, month: str) -> tuple[RentalRow, ...]:
-    """Normalize the original five fields and assign one ID per observed row."""
+def arena_month_frame(frame: DataFrame, month: str) -> DataFrame:
+    """Rename the five source fields and identify rows by their observed positions."""
     if not frame.columns.is_unique or not ARENA_RENTAL_COLUMNS.keys() <= set(frame.columns):
         raise ValueError("Arena month table lacks unique required columns.")
     canonical = frame.loc[:, list(ARENA_RENTAL_COLUMNS)].rename(columns=ARENA_RENTAL_COLUMNS)
-    for column in ("rental_start", "rental_end"):
-        canonical[column] = canonical[column].map(_arena_date)
-    return parse_rental_rows(
-        canonical.assign(
-            row_id=[f"{month}:{position}" for position in range(1, len(frame) + 1)],
-            source_month=month,
-        ),
-        expected_month=month,
+    return canonical.assign(
+        row_id=[f"{month}:{position}" for position in range(1, len(frame) + 1)],
+        source_month=month,
     )
 
 
-def _arena_date(value: object) -> str:
+def parse_arena_month_rows(frame: DataFrame, month: str) -> tuple[RentalRow, ...]:
+    """Normalize dates and validate rows from an Arena month table."""
+    canonical = arena_month_frame(frame, month)
+    for column in ("rental_start", "rental_end"):
+        canonical[column] = canonical[column].map(normalize_arena_date)
+    return parse_rental_rows(canonical, expected_month=month)
+
+
+def normalize_arena_date(value: object) -> str:
     # CAS may return an imported YYYYMMDD number or a formatted date.
     if type(value) is int or (isinstance(value, float) and value.is_integer()):
         value = str(int(value))

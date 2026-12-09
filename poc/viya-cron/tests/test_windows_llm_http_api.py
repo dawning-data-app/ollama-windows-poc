@@ -18,7 +18,13 @@ from mcp.types import CallToolResult
 
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.windows_llm.agent import Agent, AgentContext
-from viya_cron.windows_llm.answer_pipeline import AnswerReason, AnswerResult, AnswerStatus, TableAnswerSource
+from viya_cron.windows_llm.answer_pipeline import (
+    AnswerReason,
+    AnswerResult,
+    AnswerStatus,
+    RentalAnswer,
+    TableAnswerSource,
+)
 from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.opencode_agent import OpenCodeAgent
 from viya_cron.windows_llm.opencode_agent.client import OpenCodeClient
@@ -257,6 +263,35 @@ class WindowsLLMHTTPTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 500)
         self.assertEqual(response.json(), {"detail": "internal_error"})
+
+    def test_q1_uses_original_cas_fields_and_assigns_the_observed_row_position(self) -> None:
+        rental = {
+            "廠商": "用心音樂國際有限公司",
+            "租用起始日": 20260105.0,
+            "租用結束日": 20260111.0,
+            "活動名稱": "2026Energy演唱會",
+            "活動類型": "娛樂",
+        }
+        self.session.call_tool.return_value = CallToolResult(
+            content=[],
+            structuredContent={
+                "table_name": _TABLE,
+                "columns": list(rental),
+                "rows": [rental | {"活動名稱": "其他活動", "租用起始日": None}, rental],
+            },
+        )
+
+        response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["answer_state"], "Answered")
+        self.session.call_tool.assert_awaited_once_with("read_cas_table", {"table_name": _TABLE})
+        result, _ = self.agent.generate.await_args.args
+        self.assertEqual(
+            result.answer,
+            RentalAnswer("用心音樂國際有限公司", "娛樂", "2026-01-05", "2026-01-11"),
+        )
+        self.assertEqual(result.source, TableAnswerSource(_TABLE, "2026-01:2"))
 
     def test_lookup_outcomes_preserve_source_and_domain_reason(self) -> None:
         for name, response_payload, expected_state, expected_reason in (
