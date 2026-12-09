@@ -104,7 +104,7 @@ Q5 逐一列出提供的未涵蓋區間與合計天數，結尾寫「這些日�
 {"state": "answered", "answer": "查無符合條件的租用紀錄。"}
 ```
 
-### Q1 查詢失敗，無法判定
+### Q1 有多筆符合紀錄，無法判定
 
 ```json
 {
@@ -112,14 +112,14 @@ Q5 逐一列出提供的未涵蓋區間與合計天數，結尾寫「這些日�
   "question_id": "Q1",
   "status": "Indeterminate",
   "answer": null,
-  "reason": "query_failed"
+  "reason": "multiple_matches"
 }
 ```
 
 預期輸出
 
 ```json
-{"state": "answered", "answer": "查詢失敗，無法判定是否有符合條件的租用紀錄。"}
+{"state": "answered", "answer": "有多筆符合條件的租用紀錄，無法判定應採用哪一筆。"}
 ```
 
 ### Q6 查詢期間超出涵蓋範圍

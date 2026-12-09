@@ -167,7 +167,7 @@ class CASBatchPublishTests(unittest.TestCase):
             return httpx.Response(200, json={
                 "question_id": question,
                 "conclusion": "" if question in invalid else _CONCLUSION,
-                "answer_state": "Failed" if question == "Q4" else "Answered",
+                "answer_state": "Indeterminate" if question == "Q4" else "Answered",
             })
 
         with httpx.Client(transport=httpx.MockTransport(answer), trust_env=False) as http_client:
@@ -213,7 +213,7 @@ class CASBatchPublishTests(unittest.TestCase):
                 for answer in summary.questions:
                     if isinstance(answer, QuestionAnswer):
                         self.assertEqual(answer.conclusion, _CONCLUSION)
-                        state = "作答失敗" if answer.question_id == "Q4" else "已作答"
+                        state = "無法判定" if answer.question_id == "Q4" else "已作答"
                         expected.append((answer.question_id, _CONCLUSION.rstrip(), state, timestamp))
                 assert_frame_equal(server.globals[_TARGET], DataFrame(expected, columns=[
                     "question_id", "conclusion", "answer_state", "written_at",

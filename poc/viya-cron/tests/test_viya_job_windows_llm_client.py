@@ -146,7 +146,6 @@ class WindowsLLMClientTransportTests(unittest.TestCase):
             ("Answered", AnswerState.ANSWERED),
             ("NoMatch", AnswerState.NO_MATCH),
             ("Indeterminate", AnswerState.INDETERMINATE),
-            ("Failed", AnswerState.FAILED),
         ):
             with self.subTest(answer_state=raw_state):
                 response = httpx.Response(200, json={**_ANSWER, "answer_state": raw_state})
@@ -159,6 +158,7 @@ class WindowsLLMClientTransportTests(unittest.TestCase):
             {},
             {"answer_state": None},
             {"answer_state": "Unknown"},
+            {"answer_state": "Failed"},
             {"answer_state": "answered"},
             {"answer_state": 1},
         ):

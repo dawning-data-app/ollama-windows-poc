@@ -379,7 +379,7 @@ PR #33 於 2026-12-04 18:17:00（UTC+8）合併至 `main` 並關閉，合併提�
 
 ## SAS Viya Cron Windows LLM HTTP Client
 
-Viya 呼叫端先建立並管理同步 `httpx.Client`，再與 `WindowsLLMClientConfig` 一起注入 `WindowsLLMClient`。Client 使用設定的逾時，同步送出只包含 `question_id` 的 `POST /v1/answers`。成功回應保留原題號、繁中結論及必填的 Viya 端 `AnswerState`，合法值為 `Answered`、`NoMatch`、`Indeterminate`、`Failed`。 [呼叫範例與契約](../poc/viya-cron/README.md#viya-呼叫端的-python-implementation-工作契約)
+Viya 呼叫端先建立並管理同步 `httpx.Client`，再與 `WindowsLLMClientConfig` 一起注入 `WindowsLLMClient`。Client 使用設定的逾時，同步送出只包含 `question_id` 的 `POST /v1/answers`。PR #35 合併時，成功回應保留原題號、繁中結論及必填的 Viya 端 `AnswerState`，合法值為 `Answered`、`NoMatch`、`Indeterminate`、`Failed`。PR #48 後續將成功回應收斂為三態。 [呼叫範例與契約](../poc/viya-cron/README.md#viya-呼叫端的-python-implementation-工作契約) · [三態作答契約驗收](#sas-viya-cron-q1-與批次三態作答契約)
 
 | 驗收項目 | 結果與證據 |
 | --- | --- |
@@ -439,7 +439,7 @@ PR #39 於 2026-12-07 14:06:38（UTC+8）合併至 `main` 並關閉，合併提�
 
 ## SAS Viya Cron 同步六題批次交付
 
-`run_batch(client, writer)` 由 `BatchRunner` 依固定順序逐題處理 Q1–Q6。`QuestionRunner` 沿用 `WindowsLLMClient` 的同步 HTTP 呼叫與回應驗證，`AnswerStateMapper` 將合法狀態轉為繁中，其中 `Failed` 仍產生結果列。六題完成後，合法列共用交付前取得的 UTC `written_at`，經 `BatchWriter` 交付一次。 [操作說明及本機範例](../poc/viya-cron/README.md#viya-job-同步六題批次)
+`run_batch(client, writer)` 由 `BatchRunner` 依固定順序逐題處理 Q1–Q6。`QuestionRunner` 沿用 `WindowsLLMClient` 的同步 HTTP 呼叫與回應驗證，`AnswerStateMapper` 將合法狀態轉為繁中。PR #38 合併時，`Failed` 會產生結果列。PR #48 後續改為記錄單題錯誤並略過該列。六題完成後，合法列共用交付前取得的 UTC `written_at`，經 `BatchWriter` 交付一次。 [操作說明及本機範例](../poc/viya-cron/README.md#viya-job-同步六題批次) · [三態作答契約驗收](#sas-viya-cron-q1-與批次三態作答契約)
 
 | 驗收項目 | 結果與證據 |
 | --- | --- |
@@ -542,6 +542,21 @@ Viya Job 經 `POST /v1/answers` 送出 Q1。非同步服務以 `read_cas_table(t
 合併驗收使用 macOS arm64、CPython `3.12.12`、本機 loopback 與替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。真實 CAS 與 Viya Job 往返仍待唯讀驗收，待核對事項包括表的讀取權限、六個必要欄位、日期格式和穩定的文字 `row_id`。
 
 PR #45 於 2026-12-09 15:42:49（UTC+8）合併至 `main`，隨後關閉。合併提交為 `42bd020`，驗收 tag 為 `viya-cron-q1-mcp-answer-v0.2.0`。 [PR #45](https://github.com/dawning-data-app/ollama-windows-poc/pull/45) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q1-mcp-answer-v0.2.0)
+
+## SAS Viya Cron Q1 與批次三態作答契約
+
+Q1 的 `POST /v1/answers` 與 Viya Cron 使用相同的三個成功回應欄位。`question_id` 原樣回傳，`conclusion` 為非空白字串，`answer_state` 為 `Answered`、`NoMatch` 或 `Indeterminate`。有相關資料但證據不足時回 `Indeterminate`。查表或來源驗證失敗時，在呼叫 OpenCode 前回 HTTP 500 `internal_error`。 [HTTP 契約](../poc/viya-cron/src/viya_cron/windows_llm/presentation/http-contract.md)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 三態跨端交付 | 通過。以正式 FastAPI 路由、Viya Client 與 `run_batch` 核對三態、CAS 中文映射及有效結果列。未註冊的 Q2–Q6 回 HTTP 422。 [跨端測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
+| 單題錯誤與批次寫入 | 通過。Q1 來源失敗回遮蔽的 500 且零 Agent 呼叫。整批無有效列時回 `skipped`。替身回 HTTP 200 `Failed` 時，Cron 記錄 `QuestionFailure` 並略過該列，其餘有效列仍可寫入。 [批次測試](../poc/viya-cron/tests/test_viya_job_batch_runner.py) |
+| 鎖檔與離線回歸 | 通過。PR 最終提交 `58905c7` 通過 241 項完整離線測試。合併提交 `ec43853` 重跑鎖檔檢查、241 項完整離線測試及差異空白檢查。 |
+| Codex Code Review | 已審查 PR 最終提交 `58905c7`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/48#issuecomment-7546512436) |
+
+本次合併驗收使用 macOS arm64、CPython `3.12.12`、合成資料與本機替身。從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。真實 Windows、Viya Job 與 CAS 往返未納入本次驗收。
+
+PR #48 於 2026-12-09 17:32:13（UTC+8）合併至 `main` 並關閉。合併提交為 `ec43853`，驗收 tag 為 `viya-cron-answer-contract-v0.1.0`。 [PR #48](https://github.com/dawning-data-app/ollama-windows-poc/pull/48) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-answer-contract-v0.1.0)
 
 ## Local Excel POC
 
