@@ -62,7 +62,7 @@ class BatchRunnerTests(unittest.TestCase):
     def test_six_valid_answers_deliver_one_ordered_batch(self) -> None:
         states = dict(zip(
             _QUESTION_IDS,
-            ("Answered", "NoMatch", "Indeterminate", "Failed", "Answered", "Answered"),
+            ("Answered", "NoMatch", "Indeterminate", "Indeterminate", "Answered", "Answered"),
         ))
         client, http_client = self.make_client(
             lambda question_id: httpx.Response(200, json=_answer(question_id, states[question_id]))
@@ -78,7 +78,7 @@ class BatchRunnerTests(unittest.TestCase):
             QuestionAnswer(question_id, _CONCLUSION, state)
             for question_id, state in zip(
                 _QUESTION_IDS,
-                ("已作答", "查無符合條件的資料", "無法判定", "作答失敗", "已作答", "已作答"),
+                ("已作答", "查無符合條件的資料", "無法判定", "無法判定", "已作答", "已作答"),
             )
         )
         self.assertEqual(summary.questions, expected)
@@ -102,6 +102,8 @@ class BatchRunnerTests(unittest.TestCase):
             ("blank", httpx.Response(200, json={**_answer("Q2"), "conclusion": " \n "}),
              "invalid answer", None),
             ("unknown_state", httpx.Response(200, json=_answer("Q2", "Unknown")),
+             "invalid answer", None),
+            ("failed_state", httpx.Response(200, json=_answer("Q2", "Failed")),
              "invalid answer", None),
         )
         for name, failure, expected_message, status_code in cases:

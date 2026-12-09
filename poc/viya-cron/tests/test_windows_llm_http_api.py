@@ -16,7 +16,10 @@ from fastapi.testclient import TestClient
 from mcp import ClientSession, McpError
 from mcp.types import CallToolResult
 
+from viya_cron.viya_job.batch_runner import BatchWriter, QuestionFailure, run_batch
+from viya_cron.viya_job.config import WindowsLLMClientConfig
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
+from viya_cron.viya_job.windows_llm_client import WindowsLLMClient
 from viya_cron.windows_llm.agent import Agent, AgentContext
 from viya_cron.windows_llm.answer_pipeline import (
     AnswerReason,
@@ -299,15 +302,8 @@ class WindowsLLMHTTPTests(unittest.TestCase):
             ("other event", _LOOKUP | {"rows": [_ROW | {"event": "其他活動"}]}, AnswerStatus.NO_MATCH, None),
             ("multiple", _LOOKUP | {"rows": [_ROW, _ROW | {"row_id": "second"}]},
              AnswerStatus.INDETERMINATE, AnswerReason.MULTIPLE_MATCHES),
-            ("missing business columns", _LOOKUP | {"columns": ["event"], "rows": []},
+            ("invalid date", _LOOKUP | {"rows": [_ROW | {"rental_start": "unknown"}]},
              AnswerStatus.INDETERMINATE, AnswerReason.INVALID_SOURCE_DATA),
-            ("bad row keys", _LOOKUP | {"rows": [{"event": _ROW["event"]}]},
-             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
-            ("other table", _LOOKUP | {"table_name": "INVALID"},
-             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
-            ("duplicate columns", _LOOKUP | {"columns": [*_ROW, "event"]},
-             AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
-            ("missing structured result", None, AnswerStatus.INDETERMINATE, AnswerReason.QUERY_FAILED),
         ):
             with self.subTest(name=name):
                 self.session.call_tool.return_value = CallToolResult(
@@ -319,9 +315,94 @@ class WindowsLLMHTTPTests(unittest.TestCase):
                 self.assertEqual(response.json()["answer_state"], expected_state.value)
                 result, _ = self.agent.generate.await_args.args
                 self.assertEqual(result.reason, expected_reason)
-                self.assertEqual(result.source, (
-                    None if expected_reason is AnswerReason.QUERY_FAILED else TableAnswerSource(_TABLE)
+                self.assertEqual(result.source, TableAnswerSource(_TABLE))
+
+    def test_invalid_lookup_returns_masked_error_before_generation(self) -> None:
+        for name, payload in (
+            ("missing columns in empty table", _LOOKUP | {"columns": ["event"], "rows": []}),
+            ("missing columns in populated table", _LOOKUP | {
+                "columns": ["event"], "rows": [{"event": _ROW["event"]}],
+            }),
+            ("bad row keys", _LOOKUP | {"rows": [{"event": _ROW["event"]}]}),
+            ("other table", _LOOKUP | {"table_name": "INVALID"}),
+            ("duplicate columns", _LOOKUP | {"columns": [*_ROW, "event"]}),
+            ("missing structured result", None),
+            ("no identifiable event", _LOOKUP | {"rows": [_ROW | {"event": None}]}),
+        ):
+            with self.subTest(name=name):
+                self.session.call_tool.return_value = CallToolResult(
+                    content=[], structuredContent=payload
+                )
+                response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
+
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(response.json(), {"detail": "internal_error"})
+                self.agent.generate.assert_not_awaited()
+
+    def test_real_client_and_batch_write_each_business_outcome(self) -> None:
+        client = self.make_batch_client()
+        for rows, label in (
+            ([_ROW], "已作答"),
+            ([], "查無符合條件的資料"),
+            ([_ROW, _ROW | {"row_id": "second"}], "無法判定"),
+        ):
+            with self.subTest(label=label):
+                self.session.call_tool.return_value = CallToolResult(
+                    content=[], structuredContent=_LOOKUP | {"rows": rows}
+                )
+                writer = Mock(spec=BatchWriter)
+
+                summary = run_batch(client, writer)
+
+                self.assertEqual(summary.delivery_status, "accepted")
+                self.assertEqual(summary.questions[0].answer_state, label)
+                self.assertEqual(summary.questions[1:], tuple(
+                    QuestionFailure(prompt.question_id, "Windows LLM returned HTTP 422.", 422)
+                    for prompt in QUESTION_PROMPTS[1:]
                 ))
+                writer.write_batch.assert_called_once()
+                (row,) = writer.write_batch.call_args.args[0]
+                self.assertEqual((row.question_id, row.conclusion, row.answer_state), (
+                    "Q1", _CONCLUSION, label,
+                ))
+
+    def test_real_client_and_batch_skip_writer_when_q1_lookup_fails(self) -> None:
+        self.session.call_tool.return_value = CallToolResult(content=[], isError=True)
+        client = self.make_batch_client()
+        writer = Mock(spec=BatchWriter)
+
+        summary = run_batch(client, writer)
+
+        self.assertEqual(summary.delivery_status, "skipped")
+        self.assertEqual(
+            summary.questions[0], QuestionFailure("Q1", "Windows LLM returned HTTP 500.", 500)
+        )
+        self.assertEqual(summary.questions[1:], tuple(
+            QuestionFailure(prompt.question_id, "Windows LLM returned HTTP 422.", 422)
+            for prompt in QUESTION_PROMPTS[1:]
+        ))
+        writer.write_batch.assert_not_called()
+        self.agent.generate.assert_not_awaited()
+
+    def make_batch_client(self) -> WindowsLLMClient:
+        # Bridge wire data between the job's httpx and Starlette's httpx2 TestClient.
+        def dispatch(request: httpx.Request) -> httpx.Response:
+            response = self.client.request(
+                request.method,
+                str(request.url),
+                headers=request.headers.multi_items(),
+                content=request.content,
+            )
+            return httpx.Response(
+                response.status_code,
+                headers=response.headers.multi_items(),
+                content=response.content,
+            )
+
+        http_client = self.enterContext(httpx.Client(transport=httpx.MockTransport(dispatch)))
+        return WindowsLLMClient(
+            WindowsLLMClientConfig(str(self.client.base_url), _TOKEN), http_client=http_client
+        )
 
     def test_q1_preserves_domain_no_match_and_maps_structured_generation_failures(self) -> None:
         self.session.call_tool.return_value = CallToolResult(
@@ -375,24 +456,26 @@ class WindowsLLMHTTPTests(unittest.TestCase):
                     expected.append(("POST", "/session/q1/abort"))
                 self.assertEqual(calls, [*expected, ("DELETE", "/session/q1")])
 
-    def test_mcp_tool_error_is_indeterminate(self) -> None:
+    def test_mcp_tool_error_is_masked_before_generation(self) -> None:
         self.session.call_tool.return_value = CallToolResult(content=[], isError=True)
 
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
 
-        self.assertEqual(response.json()["answer_state"], "Indeterminate")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "internal_error"})
         self.session_closed.assert_called_once_with()
-        self.assertIs(self.agent.generate.await_args.args[0].reason, AnswerReason.QUERY_FAILED)
+        self.agent.generate.assert_not_awaited()
 
-    def test_mcp_initialization_and_tool_timeouts_are_indeterminate(self) -> None:
+    def test_mcp_initialization_and_tool_timeouts_are_masked_before_generation(self) -> None:
         def unavailable(_config):
             raise ExceptionGroup("MCP initialization failed", [httpx.ConnectError("private URL")])
 
         with patch.object(providers, "open_mcp_session", unavailable):
             response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
-        self.assertEqual(response.json()["answer_state"], "Indeterminate")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "internal_error"})
         self.session.call_tool.assert_not_awaited()
-        self.assertIs(self.agent.generate.await_args.args[0].reason, AnswerReason.QUERY_FAILED)
+        self.agent.generate.assert_not_awaited()
 
         async def stalls(*_args):
             await asyncio.Event().wait()
@@ -402,9 +485,10 @@ class WindowsLLMHTTPTests(unittest.TestCase):
         )
         self.session.call_tool.side_effect = stalls
         response = self.client.post(_PATH, headers=_HEADERS, json=_REQUEST)
-        self.assertEqual(response.json()["answer_state"], "Indeterminate")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json(), {"detail": "internal_error"})
         self.session_closed.assert_called_once_with()
-        self.assertIs(self.agent.generate.await_args.args[0].reason, AnswerReason.QUERY_FAILED)
+        self.agent.generate.assert_not_awaited()
 
     def test_generation_error_is_masked(self) -> None:
         self.agent.generate.side_effect = RuntimeError("private generation detail")

@@ -162,11 +162,10 @@ with httpx.Client(trust_env=False) as http_client:
 allowlist 留待部署驗證。HTTP 錯誤透過 `WindowsLLMClientError.status_code`
 提供原狀態碼。由呼叫端管理注入的 transport、代理和連線生命週期。
 
-`WindowsLLMAnswer.answer_state` 為必填的 Viya 端 `AnswerState`。
-成功回應需包含 `answer_state`，值為 `Answered`、`NoMatch`、
-`Indeterminate` 或 `Failed`。欄位缺漏、為 `null` 或不在此清單時，
-Client 會回報 `WindowsLLMClientError`。Windows LLM 的 Q1 成功回應使用
-`Answered`、`NoMatch`、`Indeterminate`。
+HTTP 200 必須回傳與請求相同的 `question_id`、非空白字串 `conclusion`，以及
+`answer_state`。Windows LLM 與 Viya Client 均使用 `Answered`、`NoMatch`、
+`Indeterminate`。狀態缺漏、為 `null` 或收到 `Failed` 等契約外的值時，
+Client 會回報 `WindowsLLMClientError`。額外回應欄位可以忽略。
 
 在 `poc/viya-cron/` 執行以下命令。測試透過 Uvicorn 啟動正式 FastAPI 路由及具名 MCP Server，
 使用合成 CAS 資料與 OpenCode 替身，並從 Viya Client 核對實際回傳的三欄。
@@ -191,8 +190,8 @@ PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v
 
 `run_batch(client, writer)` 由呼叫端提供同步 Client 與符合 `BatchWriter` 協定的寫入端。
 `BatchRunner` 逐題協調，`QuestionRunner` 沿用 `WindowsLLMClient` 呼叫及驗證，並透過
-`AnswerStateMapper` 轉換狀態。API 的合法 `Failed` 會產生「作答失敗」結果列。HTTP 或回應驗證
-失敗的題目會留下錯誤摘要，後續題照常處理。
+`AnswerStateMapper` 轉換三種業務狀態。HTTP 或回應驗證失敗的題目會留下
+`QuestionFailure` 並略過該題的結果列，後續題照常處理。
 
 六題處理完後，合法列共用交付前取得的 UTC 時間。寫入一次成功返回時摘要為 `accepted`，
 所有合法題皆已確認交付。寫入端以 `BatchWriteError` 回報交付未獲確認，摘要為 `failed`。
@@ -293,9 +292,13 @@ Viya Job 經 `POST /v1/answers` 觸發 Windows LLM 的非同步 Q1。作答端�
 
 CAS 月表使用 `活動名稱`、`廠商`、`活動類型`、`租用起始日`、`租用結束日`。
 Q1 將租期轉成 `YYYY-MM-DD`，並以 `2026-01:列序` 識別當次讀取的列。
-既有六欄資料沿用原有欄名、ISO 日期與非空文字 `row_id`。MCP 用 `columns` 提供零筆時的欄位證據。
-缺少必要欄位時保留表名並回 `Indeterminate / invalid_source_data`。查詢、傳輸或回應契約失敗時回
-`Indeterminate / query_failed`。
+既有六欄資料沿用 `event`、`vendor`、`event_type`、`rental_start`、`rental_end` 與 `row_id`，
+日期須為 `YYYY-MM-DD`，列 ID 須為非空文字。MCP 用 `columns` 提供零筆時的欄位證據。
+查表失敗、逾時、表名或回應結構不符，以及缺少必要欄位時回 HTTP 500 `internal_error`，
+且不呼叫 OpenCode。完成可信查詢並確認無符合紀錄時回 `NoMatch`。有相關資料而證據不足時
+回 `Indeterminate`，例如多筆命中、租期無法判讀或命中列的作答欄位不完整。
+活動名稱空白或非字串的列，若有效租期完全在一月之外即可排除。若它可能符合條件，
+且欠缺其他相關證據，回 HTTP 500。
 
 ## Windows LLM 的 Q2–Q6 作答
 

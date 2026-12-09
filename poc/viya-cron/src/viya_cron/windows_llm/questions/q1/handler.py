@@ -46,12 +46,6 @@ class Q1Handler(QuestionHandler):
         return evaluate_q1(self._rows, source=self._source)
 
 
-def q1_query_failed() -> AnswerResult:
-    return AnswerResult(
-        QuestionId.Q1.value, AnswerStatus.INDETERMINATE, reason=AnswerReason.QUERY_FAILED
-    )
-
-
 def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
     question_id = QuestionId.Q1.value
     source_columns = set(rows.columns)
@@ -63,26 +57,18 @@ def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
     if arena_columns:
         rows = arena_month_frame(rows, _MONTH_START.isoformat()[:7])
     if not set(_COLUMNS).issubset(rows.columns):
-        return AnswerResult(
-            question_id,
-            AnswerStatus.INDETERMINATE,
-            source=source,
-            reason=AnswerReason.INVALID_SOURCE_DATA,
-        )
+        raise ValueError("Q1 source is missing required columns.")
     candidates = rows.loc[:, list(_COLUMNS)]
     if tuple(candidates.columns) != _COLUMNS:
-        return AnswerResult(
-            question_id,
-            AnswerStatus.INDETERMINATE,
-            source=source,
-            reason=AnswerReason.INVALID_SOURCE_DATA,
-        )
+        raise ValueError("Q1 source has duplicate required columns.")
 
     matches = []
+    has_unidentified_candidate = False
     for event, rental_start, rental_end, vendor, event_type, row_id in (
         candidates.itertuples(index=False, name=None)
     ):
-        if not isinstance(event, str) or event != Q1_KEYWORD:
+        unidentified = not isinstance(event, str) or not event.strip()
+        if not unidentified and event != Q1_KEYWORD:
             continue
 
         try:
@@ -94,6 +80,9 @@ def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
             if start > end:
                 raise ValueError("rental start is after rental end")
         except ValueError:
+            if unidentified:
+                has_unidentified_candidate = True
+                continue
             return AnswerResult(
                 question_id,
                 AnswerStatus.INDETERMINATE,
@@ -101,10 +90,16 @@ def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
                 reason=AnswerReason.INVALID_SOURCE_DATA,
             )
 
-        if start <= _MONTH_END and end >= _MONTH_START:
+        if start > _MONTH_END or end < _MONTH_START:
+            continue
+        if unidentified:
+            has_unidentified_candidate = True
+        else:
             matches.append((vendor, event_type, rental_start, rental_end, row_id))
 
     if not matches:
+        if has_unidentified_candidate:
+            raise ValueError("Q1 source cannot establish whether a candidate event is relevant.")
         return AnswerResult(question_id, AnswerStatus.NO_MATCH, source=source)
     if len(matches) > 1:
         return AnswerResult(
@@ -115,7 +110,7 @@ def evaluate_q1(rows: DataFrame, *, source: TableAnswerSource) -> AnswerResult:
         )
 
     vendor, event_type, rental_start, rental_end, row_id = matches[0]
-    if not all(
+    if has_unidentified_candidate or not all(
         isinstance(value, str) and value.strip()
         for value in (vendor, event_type, row_id)
     ):
