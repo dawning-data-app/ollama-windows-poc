@@ -3,9 +3,9 @@
 from viya_cron.viya_job.question_prompts import QUESTION_PROMPTS
 from viya_cron.windows_llm.agent import Agent, AgentContext
 from viya_cron.windows_llm.answer_pipeline import QuestionId, TableAnswerSource
-from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe, MCPTableQueryError
+from viya_cron.windows_llm.async_mcp_table_probe import AsyncMCPTableProbe
 from viya_cron.windows_llm.question_processor import QuestionAnswer
-from viya_cron.windows_llm.questions.q1.handler import Q1Handler, q1_query_failed
+from viya_cron.windows_llm.questions.q1.handler import Q1Handler
 
 
 _TABLE_NAME = "TAIPEI_ARENA_202601_V2"
@@ -18,12 +18,8 @@ class Q1AnswerService:
         self._agent = agent
 
     async def answer(self) -> QuestionAnswer:
-        try:
-            lookup = await self._table_probe.read_table(table_name=_TABLE_NAME)
-        except MCPTableQueryError:
-            result = q1_query_failed()
-        else:
-            source = TableAnswerSource(lookup.table_name)
-            result = Q1Handler(lookup.rows, source=source).handle()
+        lookup = await self._table_probe.read_table(table_name=_TABLE_NAME)
+        source = TableAnswerSource(lookup.table_name)
+        result = Q1Handler(lookup.rows, source=source).handle()
         conclusion = await self._agent.generate(result, AgentContext(_QUESTION.text))
         return QuestionAnswer(result=result, conclusion=conclusion)

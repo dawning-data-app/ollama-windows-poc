@@ -16,13 +16,15 @@ Content-Type: application/json
 {"question_id":"Q1","conclusion":"合成廠商承租場地舉辦演唱會，租期為 2026-01-01 至 2026-01-02。","answer_state":"Answered"}
 ```
 
-`answer_state` 直接取自 Q1 判定。`Answered` 代表一筆符合的租用紀錄，`NoMatch` 代表資料足以判定且無符合紀錄，`Indeterminate` 代表查詢失敗、資料不足或多筆符合。三種狀態都由 OpenCode 依判定產生結論。
+`question_id` 與請求完全相同，`conclusion` 是非空白字串。`answer_state` 有三種值。
+`Answered` 代表有足夠證據作答，`NoMatch` 代表完成可信查詢且確認無符合紀錄，
+`Indeterminate` 代表有相關資料但證據不足，例如有多筆符合紀錄。三種狀態都由 OpenCode 依判定產生結論。
 
 | HTTP 狀態 | 回應 `detail` | 條件 |
 | --- | --- | --- |
 | `401` | `unauthorized` | 缺少或無效的 Bearer token。驗證先於 JSON 解析，回應附 `WWW-Authenticate: Bearer`。 |
 | `422` | `invalid_request` | JSON 無效、題號缺漏、題號型別錯誤、題號未註冊或包含額外欄位。 |
-| `500` | `internal_error` | 作答執行失敗、回傳題號不符、OpenCode 產文或清理失敗，或結論缺漏、非字串或全空白。 |
+| `500` | `internal_error` | 查表或來源驗證失敗、無法確認來源資料是否相關、回傳題號不符、OpenCode 產文或清理失敗，或結論無效。 |
 
 `http_api.bootstrap.bootstrap_app(opencode_client_config=..., mcp_client_config=...)` 在呼叫時從 `VIYA_WINDOWS_LLM_API_TOKEN` 讀取入站 token，並連同兩份設定傳給 `create_app`。底層 `create_app(api_token=..., opencode_client_config=..., mcp_client_config=...)` 使用顯式參數，token 缺值或空白時拒絕建立 app。MCP 出站認證使用 `mcp_client_config.token`。
 
@@ -31,6 +33,8 @@ Content-Type: application/json
 Q1 開始作答後才開啟 MCP session，呼叫 `read_cas_table` 時只傳固定表名 `TAIPEI_ARENA_202601_V2`。
 MCP Server 依自己的設定選擇資料館。HTTP 作答端核對回應表名，內部來源包含 `table_name`，
 命中一筆時再附上該列原始 `row_id`。入站認證或請求驗證失敗時，MCP 與 OpenCode 的呼叫次數均為零。
+查表逾時、表名或回應結構不符、缺少必要來源欄位等失敗會在呼叫 OpenCode 前回 HTTP 500。
+Viya Cron 會為 HTTP 錯誤及契約外的 HTTP 200 `Failed` 記錄單題錯誤，略過該題的 CAS 結果列。
 
 本機往返測試使用正式路由、loopback 具名 MCP Server、合成 CAS 資料與 OpenCode 替身。本機 OpenCode 的產文另行驗收。
 

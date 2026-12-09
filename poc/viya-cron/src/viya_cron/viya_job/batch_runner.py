@@ -51,7 +51,6 @@ class AnswerStateMapper:
         AnswerState.ANSWERED: "已作答",
         AnswerState.NO_MATCH: "查無符合條件的資料",
         AnswerState.INDETERMINATE: "無法判定",
-        AnswerState.FAILED: "作答失敗",
     }
 
     @staticmethod
