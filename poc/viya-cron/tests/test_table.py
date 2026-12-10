@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, Mock, patch
 from pandas import DataFrame
 from pandas.testing import assert_frame_equal
 from swat import CAS, SASDataFrame, option_context
+from swat.dataframe import SASColumnSpec
 from swat.cas.connection import RETRY_ACTION_CODE, SESSION_ABORTED_CODE
 from swat.cas.response import CASResponse
 from swat.cas.rest.connection import REST_CASConnection
@@ -98,6 +99,19 @@ class GatewayTests(unittest.TestCase):
         self.session.retrieve.assert_called_once_with(
             "table.fetch", table={"name": "Answers", "caslib": "TEST"}, index=False, to=2**63 - 2,
         )
+
+    def test_read_fetch_retains_original_blocks_and_swat_column_metadata(self) -> None:
+        first = SASDataFrame({"id": [1]}, colinfo={"id": SASColumnSpec("id", dtype="int64")})
+        last = DataFrame({"label": ["x"]})
+        self.session.retrieve.return_value = cas_result(Fetch10=last, Fetch2=first)
+
+        fetched = self.gateway.read_fetch("Answers", caslib="TEST")
+
+        self.assertIs(fetched.blocks[0], first)
+        self.assertIs(fetched.blocks[1], last)
+        self.assertEqual(first.colinfo["id"].dtype, "int64")
+        self.assertEqual((fetched.caslib, fetched.name), ("TEST", "Answers"))
+        self.session.retrieve.assert_called_once()
 
     def test_read_empty_fetch_keeps_column_names(self) -> None:
         self.session.retrieve.return_value = cas_result(Fetch=SASDataFrame(columns=["id"]))

@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 import re
 from typing import Literal
 
@@ -18,6 +19,14 @@ from .protocols import Promoter, Reader, Writer
 # CAS fetch uses one-based row bounds, as in SWAT's full-table fetch.
 _MAX_FETCH_ROW = 2**63 - 2
 _FETCH_KEY = re.compile(r"Fetch([0-9]*)")
+
+
+@dataclass(frozen=True)
+class FetchTable:
+    caslib: str
+    name: str
+    blocks: tuple[DataFrame, ...]
+    empty_columns: tuple[object, ...] = ()
 
 
 class CASTableOperationError(RuntimeError):
@@ -82,6 +91,21 @@ class Gateway(Reader, Writer, Promoter):
         where: str | None = None,
         limit: int | None = None,
     ) -> DataFrame:
+        fetched = self.read_fetch(name, caslib=caslib, columns=columns, where=where, limit=limit)
+        if fetched.blocks:
+            return concat([DataFrame(frame) for frame in fetched.blocks], ignore_index=True)
+        return DataFrame(columns=list(fetched.empty_columns))
+
+    def read_fetch(
+        self,
+        name: str,
+        *,
+        caslib: str,
+        columns: Sequence[str] | None = None,
+        where: str | None = None,
+        limit: int | None = None,
+    ) -> FetchTable:
+        """Read the original SWAT blocks before pandas can change their values or metadata."""
         if limit is not None and (
             not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= _MAX_FETCH_ROW
         ):
@@ -104,19 +128,19 @@ class Gateway(Reader, Writer, Promoter):
                 if match is not None:
                     if not isinstance(frame, DataFrame):
                         raise ValueError("Unexpected fetch block")
-                    blocks.append((int(match.group(1) or "0"), DataFrame(frame)))
+                    blocks.append((int(match.group(1) or "0"), frame))
 
             if blocks:
                 blocks.sort(key=lambda block: block[0])
-                return concat([frame for _, frame in blocks], ignore_index=True)
+                return FetchTable(caslib, name, tuple(frame for _, frame in blocks))
 
             # Some CAS responses omit Fetch entirely when the filter matches no rows.
             if self._retrieve("simple.numRows", table=table)["numrows"] != 0:
                 raise ValueError("Missing fetch blocks for a nonempty result")
             if columns is not None:
-                return DataFrame(columns=columns)
+                return FetchTable(caslib, name, (), tuple(columns))
             result = self._retrieve("table.columnInfo", table={"name": name, "caslib": caslib})
-            return DataFrame(columns=result["ColumnInfo"]["Column"].tolist())
+            return FetchTable(caslib, name, (), tuple(result["ColumnInfo"]["Column"].tolist()))
 
     def write(
         self, name: str, data: DataFrame, *, caslib: str, replace: bool = False

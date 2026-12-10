@@ -894,7 +894,7 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 
 | 工具 | 請求 | 成功回應 |
 | --- | --- | --- |
-| `read_cas_table` | 非空白字串 `table_name` | `table_name`、完整原始欄名 `columns` 及原始資料列 `rows`。 |
+| `read_cas_table` | 非空白字串 `table_name` | `table_name`、完整原始欄名 `columns` 及標準化資料列 `rows`。 |
 | `cas_table_exists` | 非空白字串 `table_name` | `table_name`、布林值 `exists`。 |
 
 成功回應省略 `caslib`，Q1–Q6 的非同步探針依 `table_name` 核對回應。Q1 保留回傳表名及命中列
@@ -902,9 +902,34 @@ Session A 先檢查目標表，再以唯一名稱一次寫入六筆合成結果�
 Q2–Q6 的列證據使用表名與當次讀取列序。
 
 兩個工具都只接受 `table_name`，額外傳入 `caslib`、欄位或其他參數會在開啟 CAS session 前
-收到 MCP tool error。全表讀取保留 CAS 回傳的欄位與順序，日期時間序列化為 ISO 8601，
-缺值為 `null`，零筆仍提供實際欄名。存在性查詢失敗會回 tool error，只有 CAS 確認表不存在時
-才回 `exists: false`。
+收到 MCP tool error。全表讀取保留 CAS 回傳的欄位及列序，零筆仍提供實際欄名。
+存在性查詢失敗時回 tool error，CAS 確認表不存在時回 `exists: false`。
+
+### `read_cas_table` 資料值契約
+
+同次 Fetch 的原始區塊由 SWAT Mapper 轉成中立值及欄位證據，並保留已交付的奈秒和時區。
+Policy 判定欄位語意、來源編碼與缺值證據，Normalizer 在 FastMCP 回傳前驗證 JSON。
+採用有來源佐證的 `(caslib, table, column)` 覆寫時，該規則優先於一致的 SDK metadata。
+一般讀取不需再查一次 schema。已合併的 SWAT 缺值來源及已遺失的精度無法還原。
+
+| 型別 | DataFrame 範例 | JSON 輸出 | 規則 |
+| --- | --- | --- | --- |
+| 字串 | `"00123"`、`""` | `"00123"`、`""` | 保留 SWAT 交付的原文。 |
+| 整數 | `np.int64(9223372036854775806)` | `9223372036854775806` | 保留整數與精度。JavaScript `Number` client 仍受安全整數範圍限制。 |
+| 有限浮點 | `1.2345678901234567` | `1.2345678901234567` | 保留可往返的精度，NumPy 浮點須能無損映射至 Python `float`。 |
+| 布林 | `True`、`np.bool_(False)` | `true`、`false` | 維持布林。整數 `0` 和 `1` 維持數字。 |
+| 明確缺值 | `None`、`pd.NA`、`pd.NaT` | `null` | 來源可確認為缺值。 |
+| 數值缺值 | 已驗證的 CAS 數值缺值經 SWAT 轉出的 `NaN` | `null` | `NaN` 需有缺值來源證據。 |
+| Date | `date(2026, 1, 5)` | `"2026-01-05"` | `YYYY-MM-DD`。 |
+| Time | `time(12, 34, 56)`、`time(12, 34, 56, 123456)` | `"12:34:56"`、`"12:34:56.123456"` | 使用 `time.isoformat()`，有非零微秒時保留六位，保留已知 offset。 |
+| Datetime | `Timestamp("2026-01-05T12:34:56.123456789+08:00")` | `"2026-01-05T12:34:56.123456789+08:00"` | 固定九位小數，保留 offset，UTC 用 `Z`，naive 值省略時區後綴。 |
+| 已確認的 YYYYMMDD | `20260105`、`20260105.0`、`"20260105"`、`"20260105.0"` | `"2026-01-05"` | 來源需證明日期語意及編碼，嚴格驗證曆日。已標準化的 ISO date 保持原值。 |
+| 未知語意 | `20260105.0`、`"20260105.0"` | `20260105.0`、`"20260105.0"` | 維持原 JSON 型別。合法 list 與字串鍵 dict 保留內容。 |
+| 無效或未支援 | 已確認日期欄的 `20260230.0`、正負 Infinity、無來源證據的 `NaN`、Decimal、binary | 既有 MCP `ToolError` | 拒絕整次讀取。 |
+
+`TAIPEI_ARENA_202601_V2` 的日期覆寫待核對原始 CAS 欄位證據及實機往返後才能啟用。
+日期型別與 YYYYMMDD 編碼獨立判定。MCP envelope 維持 `table_name`、`columns`、`rows`，
+文字 JSON 與 `structuredContent` 內容一致。
 
 兩個工具共用一個 CAS 工作執行緒。每次操作在同一執行緒開啟、查詢並關閉自己的 CAS session。
 呼叫端逾時後，已開始的操作仍須清理完畢，下一筆操作才會開啟 session。
@@ -941,6 +966,20 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
   }
 }
 ```
+
+### CAS MCP 通用資料標準化 `python-implementation` 工作契約
+
+| 欄位 | Topic 邊界 |
+| --- | --- |
+| `In-Scope` | 保留 Fetch metadata，接入 SWAT Mapper、NormalizationPipeline、Policy、Normalizer 與 Encoder，驗證 MCP JSON。 |
+| `Out-Of-Scope` | 新工具、公開 schema 變更、CAS 寫入、client 呈現與部署。 |
+| `ReadOnly` | CAS 設定與連線、表格 Protocol、MCP client、Q1–Q6、HTTP 契約及依賴鎖檔。 |
+| `Written` | `src/viya_cron/windows_llm/presentation/mcp_server/normalization/`、`tests/test_mcp_normalization.py`。審查圖件保存在本機。 |
+| `Deleted` | 無。 |
+| `Modify` | `src/viya_cron/integration/table/gateway.py`、`src/viya_cron/windows_llm/presentation/mcp_server/app.py`、`tests/test_table.py`、`tests/test_mcp_server.py`、本頁。 |
+| `Goal` | 保持具名讀表介面，交付合法且可預測的 JSON，保留 SWAT 交付的精度。 |
+| `Non-Goal` | 推斷未知語意、復原 SDK 已遺失的資訊或公開逐欄 `logical_type`。 |
+| `TestCase` | Mapper 精度與 metadata、注入與欄位規則、合法 JSON、零列與分塊、MCP 雙格式及 session 清理、離線非同步 client 回歸。目標表的日期覆寫另需唯讀實機驗收。 |
 
 ### 單表唯讀 MCP 的 `python-implementation` 工作契約
 

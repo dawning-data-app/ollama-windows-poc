@@ -5,12 +5,11 @@ from collections.abc import AsyncIterator, Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
-import json
+import logging
 from typing import TypedDict
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from pandas import DataFrame
 from starlette.applications import Starlette
 from swat import CAS
 
@@ -20,9 +19,16 @@ from viya_cron.integration.table.gateway import Gateway
 
 from .dependencies.config import MCPServerConfig
 from .dependencies.container import HOST, build_container
+from .normalization.mappers.swat import SwatFetchMapper
+from .normalization.normalizer import CanonicalRecordsNormalizer
+from .normalization.pipeline import NormalizationPipeline
+from .normalization.policy import CanonicalPolicy
+from .normalization.primitives import JsonEncoder
+from .normalization.types import NormalizationError
 
 _READ_TOOL = "read_cas_table"
 _EXISTS_TOOL = "cas_table_exists"
+_LOGGER = logging.getLogger(__name__)
 
 
 class _ReadResult(TypedDict):
@@ -34,22 +40,6 @@ class _ReadResult(TypedDict):
 class _ExistsResult(TypedDict):
     table_name: str
     exists: bool
-
-
-def _column_names(frame: DataFrame) -> list[str]:
-    columns = frame.columns.tolist()
-    if not frame.columns.is_unique or not all(isinstance(column, str) for column in columns):
-        raise ValueError("CAS column names must be unique strings.")
-    return columns
-
-
-def _records(frame: DataFrame) -> list[dict[str, object]]:
-    # Pandas omits records for a frame with no columns.
-    if not len(frame.columns):
-        return [{} for _ in frame.index]
-    return json.loads(
-        frame.to_json(orient="records", date_format="iso", date_unit="ns", double_precision=15)
-    )
 
 
 class _CasMCP(FastMCP):
@@ -99,6 +89,12 @@ def create_server(
     """Bind both operations to the configured CAS library."""
     config = MCPServerConfig(caslib=caslib, token=token, port=port)
     container = build_container(config, provider)
+    pipeline = NormalizationPipeline(
+        mapper=SwatFetchMapper(),
+        normalizer=CanonicalRecordsNormalizer(),
+        policy=CanonicalPolicy(),
+        encoder=JsonEncoder(),
+    )
     server = _CasMCP(
         "Viya Cron CAS lookup",
         host=HOST,
@@ -111,10 +107,9 @@ def create_server(
 
     def read_in_cas(table_name: str) -> _ReadResult:
         with container.provider.connect() as session:
-            frame = Gateway(session).read(table_name, caslib=config.caslib)
-            columns = _column_names(frame)
-            rows = _records(frame)
-        return {"table_name": table_name, "columns": columns, "rows": rows}
+            fetched = Gateway(session).read_fetch(table_name, caslib=config.caslib)
+            records = pipeline.normalize(fetched)
+        return {"table_name": table_name, "columns": records.columns, "rows": records.rows}
 
     def exists_in_cas(table_name: str) -> _ExistsResult:
         with container.provider.connect() as session:
@@ -123,9 +118,21 @@ def create_server(
 
     @server.tool(name=_READ_TOOL)
     async def read_cas_table(table_name: str) -> _ReadResult:
-        """Read every row and available column from the named table in the configured library."""
+        """Read every row and available column from the named table in the configured library.
+
+        Values retain their JSON scalar types. Verified missing values are null.
+        Dates use YYYY-MM-DD, times use HH:MM:SS[.ffffff], and datetimes use
+        YYYY-MM-DDTHH:MM:SS.fffffffff. Datetimes preserve their offset, use Z for
+        UTC, and omit the suffix when naive. Times preserve any known offset.
+        Only verified date encodings are decoded. Values of unknown meaning
+        retain their JSON representation. An invalid or unsupported value,
+        including Infinity, fails the entire read.
+        """
         try:
             return await server.run_cas(partial(read_in_cas, table_name))
+        except NormalizationError as error:
+            _LOGGER.warning("CAS table normalization failed: %s", error)
+            raise ToolError("CAS table read failed.") from None
         except Exception:
             raise ToolError("CAS table read failed.") from None
 
