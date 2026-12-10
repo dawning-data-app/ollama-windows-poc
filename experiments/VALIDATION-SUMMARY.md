@@ -585,9 +585,28 @@ Viya Job 沿用 `POST /v1/answers` 呼叫 Q2–Q6。Windows LLM 透過 async MCP
 | 同步 MCP 退役及相容性 | 已移除同步探針。刪檔前後的引用掃描確認現行匯入、呼叫及操作範例均已遷移。直接 CAS `caslib`、非 MCP 探針注入、Q1 三態及批次略過單題失敗行為通過回歸。 [直接 CAS 測試](../poc/viya-cron/tests/test_windows_llm.py) · [跨端批次測試](../poc/viya-cron/tests/test_windows_llm_http_api.py) |
 | 鎖檔與完整回歸 | 合併提交 `5ca0c5c` 在 macOS arm64、CPython `3.12.12` 通過 `uv lock --offline --check` 及差異空白檢查。共 241 項測試，240 項通過，1 項 Q1 Windows 實機測試因未在 Windows 服務主機執行而跳過。 |
 
-從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。Q2–Q6 經 Windows、Viya Job、真實 CAS 與 OpenCode 的實機往返，以及 Q3 是否符合 Viya Client 現行逾時，仍待驗收。
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。Windows 與 Viya Job 主機的實機往返仍待驗收。MacBook 往返與 Viya Client 逾時結果見下節。 [MacBook 實機基準](#sas-viya-cron-q1q6-macbook-cas-實機基準)
 
 PR #47 於 2026-12-09 18:21:27（UTC+8）合併至 `main` 並關閉。合併提交為 `5ca0c5c`，驗收 tag 為 `viya-cron-q2-q6-http-answer-v0.1.0`。 [PR #47](https://github.com/dawning-data-app/ollama-windows-poc/pull/47) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q2-q6-http-answer-v0.1.0)
+
+## SAS Viya Cron Q1–Q6 MacBook CAS 實機基準
+
+2026-12-10 在 MacBook 以 `0e5dda0` 驗收，沿用 PR #46 的本機 loopback 架構與當時的日期相容轉換。使用既有 Viya Client 逐題呼叫 `POST /v1/answers`，經唯讀 MCP 查詢真實 CAS，並以 OpenCode `1.19.5`、Ollama `0.31.1` 與 `qwen3.5:9b` 產文。Viya Client 逾時為 30 秒，單次 MCP 工具呼叫時限為 5 秒。本節實測版本早於 PR #49。 [Mac 單題驗收先例](#sas-viya-cron-q1-cas-實機驗收) · [固定題庫參考答案](../docs/taipei-arena-csv-evaluation.md)
+
+| 題號 | Viya Client 結果與耗時 | 判定與來源 |
+| --- | --- | --- |
+| Q1 | `200 / Answered`，26.763 秒 | 用心音樂國際有限公司，娛樂，2026-01-05 至 2026-01-11。固定表 `TAIPEI_ARENA_202601_V2` 全讀一次，命中列 `2026-01:2`。 |
+| Q2 | `200 / Answered`，18.482 秒 | 中華民國羽球協會。7/25–7/31 七天、8/1–8/3 三天，共十天。來源為 7、8 月表的 `2026-07:4`、`2026-08:1`。 |
+| Q3 | 逾時，30.007 秒 | 服務端完成 1–10 月統計，涵蓋十張表共 56 筆。娛樂 33、集會 11、體育 9、藝文 3，10 月最多，共 8 筆。20 次 MCP 呼叫累計 45.424 秒。 |
+| Q4 | `200 / Answered`，12.558 秒 | 8/9、8/10 各有兩筆重疊，均為許富凱與八三夭的活動。來源為 8 月表的 `2026-08:2`、`2026-08:3`。 |
+| Q5 | `200 / Answered`，14.043 秒 | 7/6–7/12、7/21–7/24 共 11 天無租用紀錄，可租性待確認。來源為 7 月表的 `2026-07:1` 至 `2026-07:4`。 |
+| Q6 | 逾時，30.050 秒 | 1–10 月表存在，`TAIPEI_ARENA_202611` 缺表。11 次存在性查詢累計 21.765 秒，全讀零次。服務端判定 `Indeterminate / insufficient_coverage`，11/14–11/15 的租用紀錄及可租性均未知。 |
+
+Q3 與 Q6 均在 Client 逾時後完成產文，Client 未收到 HTTP 回應或結論。六題的 40 個 CAS session、1 個預檢 CAS session 及 6 個 OpenCode session 均確認清理，結束時 OpenCode session 清冊為空。
+
+同日使用相同設定單獨重跑 Q3 一次。Client 再次於 30.003 秒逾時，未收到 HTTP 回應或結論。MCP 共呼叫 12 次，累計 32.522 秒，完成 6 次存在性查詢及 5 張表的全讀。讀取 `TAIPEI_ARENA_202606` 在 5.002 秒觸及 MCP 時限。服務端在 55.634 秒完成處理，判定為 `Indeterminate / query_failed`，未產出整輪統計。12 個查詢 CAS session、1 個預檢 CAS session 及 1 個 OpenCode session 均確認清理，結束時 OpenCode session 清冊為空。
+
+實測 Q1 的 MCP 回應仍以數值交付兩個租用日期欄位。日期遷移待真實 CAS 經 MCP 證實兩欄均回傳 `YYYY-MM-DD` 後另開 topic。Q3、Q6 的逾時另行追蹤，調整後先以現行 Client 時限重驗兩題，再用同一候選版本驗收六題。
 
 ## SAS Viya Cron CAS MCP 通用資料標準化
 
