@@ -967,6 +967,43 @@ uv run --locked python -m viya_cron.windows_llm.presentation.mcp_server `
 }
 ```
 
+### 手動驗收 Q1–Q6 的正式 CAS 來源表
+
+在已啟動正式唯讀 MCP 的同機 PowerShell，確認部署版本、服務設定的唯一 `caslib`、
+核准的唯讀身分與 MCP 客戶端時限。沿用既有 `VIYA_CAS_MCP_TOKEN`。在
+`poc/viya-cron/` 設定這輪驗收的資料館、部署識別和 repo 外的專用報告目錄。
+
+```powershell
+$env:PYTHONPATH = 'src'
+$env:VIYA_CAS_MCP_TABLE_VERIFICATION = '1'
+$env:VIYA_CAS_MCP_VERIFICATION_CASLIB = '<服務設定的已核准 caslib>'
+$env:VIYA_CAS_MCP_VERIFICATION_DEPLOYMENT = '<實際部署版本或提交>'
+$env:VIYA_CAS_MCP_VERIFICATION_OUTPUT_DIR = '<repo 外的本輪專用絕對路徑>'
+uv run --locked python -m unittest discover -s tests -p test_cas_mcp_table_verification.py -k live -v
+```
+
+`VIYA_CAS_MCP_VERIFICATION_URL` 預設為 `http://127.0.0.1:8766/mcp`。
+使用其他核准同機埠時填入實際 URL。`VIYA_CAS_MCP_VERIFICATION_TIMEOUT` 預設為 5 秒，
+可填入核准的有效時限。完成後，在 PowerShell 移除 `VIYA_CAS_MCP_TABLE_VERIFICATION`，
+讓後續一般測試跳過實機入口。
+
+驗收清冊含 Q1 固定表 `TAIPEI_ARENA_202601_V2`、月表版 1 月
+`TAIPEI_ARENA_202601_V2_UTF8_BOM`，以及 2–11 月月表，共 12 張。每張先呼叫
+`cas_table_exists`。成功回傳同名及布林 `true` 時呼叫一次 `read_cas_table`。
+兩個工具都只收 `table_name`，查詢依序執行。報告各自記錄包含 session 往返的耗時。
+
+`results.md` 供人工核對，`evidence.json` 保留結構化去敏摘要。兩份報告記錄存在性、
+欄位、回傳筆數、起訖欄的 JSON 型別與缺值，以及工具可提供的安全錯誤資訊。
+真實業務列與憑證留在核准環境。必需表確認缺失記「來源缺口」，11 月確認缺失記
+「涵蓋不足」。查詢無法確認、讀取失敗、契約異常及空表各自保留狀態並繼續查下一表。
+完成 12 張的取證後，逐表異常隨報告交付。必要設定缺漏、MCP 初始化失敗或報告寫入失敗
+會使實機測試失敗。
+
+日期欄直接依 MCP 回應統計，`null` 計入缺值，空字串、整欄缺失及零列分開呈現。
+Q1 固定表符合既有實機判讀的數值租期記為觀察。同字面的字串視實際值判讀。需要來源佐證
+時，由具既有直接 CAS 唯讀授權的驗收者在同一 `caslib` 查 `columnInfo` 與少量日期原值，
+將去敏佐證另附當輪報告。這輪結果供後續端到端作答與日期遷移評估使用。
+
 ### CAS MCP 通用資料標準化 `python-implementation` 工作契約
 
 | 欄位 | Topic 邊界 |
