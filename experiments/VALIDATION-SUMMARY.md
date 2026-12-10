@@ -608,6 +608,10 @@ Q3 與 Q6 均在 Client 逾時後完成產文，Client 未收到 HTTP 回應或�
 
 實測 Q1 的 MCP 回應仍以數值交付兩個租用日期欄位。日期遷移待真實 CAS 經 MCP 證實兩欄均回傳 `YYYY-MM-DD` 後另開 topic。Q3、Q6 的逾時另行追蹤，調整後先以現行 Client 時限重驗兩題，再用同一候選版本驗收六題。
 
+Codex 已審查 PR 最終提交 `83a15f9`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/50#issuecomment-7577162254)
+
+PR #50 於 2026-12-10 14:25:14（UTC+8）合併至 `main` 並關閉。合併提交為 `7716704`，驗收紀錄 tag 為 `viya-cron-q1-q6-mac-cas-e2e-v0.1.0`。 [PR #50](https://github.com/dawning-data-app/ollama-windows-poc/pull/50) · [驗收紀錄 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q1-q6-mac-cas-e2e-v0.1.0)
+
 ## SAS Viya Cron CAS MCP 通用資料標準化
 
 `read_cas_table` 保留同次 Fetch 的原始區塊與欄位證據。SWAT Mapper 將資料交給框架無關的標準化流程，依 Policy 確認語意、來源編碼與缺值。原生日期以 `YYYY-MM-DD` 回傳，datetime 保留奈秒與已知 offset。Infinity、已確認日期欄位的無效 YYYYMMDD 或其他不支援的值會使整次讀取回既有 `ToolError`。工具輸入、`table_name`、`columns` 與 `rows` 沿用既有契約。 [MCP 資料值契約](../poc/viya-cron/README.md#read_cas_table-資料值契約)
