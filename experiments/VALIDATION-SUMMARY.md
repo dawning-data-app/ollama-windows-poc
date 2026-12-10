@@ -589,6 +589,21 @@ Viya Job 沿用 `POST /v1/answers` 呼叫 Q2–Q6。Windows LLM 透過 async MCP
 
 PR #47 於 2026-12-09 18:21:27（UTC+8）合併至 `main` 並關閉。合併提交為 `5ca0c5c`，驗收 tag 為 `viya-cron-q2-q6-http-answer-v0.1.0`。 [PR #47](https://github.com/dawning-data-app/ollama-windows-poc/pull/47) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-q2-q6-http-answer-v0.1.0)
 
+## SAS Viya Cron CAS MCP 通用資料標準化
+
+`read_cas_table` 保留同次 Fetch 的原始區塊與欄位證據。SWAT Mapper 將資料交給框架無關的標準化流程，依 Policy 確認語意、來源編碼與缺值。原生日期以 `YYYY-MM-DD` 回傳，datetime 保留奈秒與已知 offset。Infinity、已確認日期欄位的無效 YYYYMMDD 或其他不支援的值會使整次讀取回既有 `ToolError`。工具輸入、`table_name`、`columns` 與 `rows` 沿用既有契約。 [MCP 資料值契約](../poc/viya-cron/README.md#read_cas_table-資料值契約)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| SWAT 來源與精度 | 通過。以鎖定版 SWAT REST fixture 及純 Python 測試核對同字面的數字與字串、缺值證據、跨區塊 int64、奈秒與 offset。只有可信編碼規則會將八位數日期轉為 ISO date。 [標準化測試](../poc/viya-cron/tests/test_mcp_normalization.py) |
+| Gateway、MCP 和非同步作答 | 通過。核對原始 Fetch 區塊、零列欄名、工具 schema、結構化回應與文字 JSON 一致，以及讀取失敗後的 session 清理。現行 Q1–Q6 非同步作答路徑通過回歸。 [Gateway 測試](../poc/viya-cron/tests/test_table.py) · [MCP loopback 測試](../poc/viya-cron/tests/test_mcp_server.py) · [作答回歸](../poc/viya-cron/tests/test_mcp_answer_pipeline.py) |
+| 鎖檔與離線回歸 | 合併提交 `7fae412` 通過 `uv lock --offline --check` 與差異空白檢查。macOS arm64、CPython `3.12.12` 的完整離線回歸共 251 項，250 項通過，1 項 Windows 實機測試按預期跳過。 |
+| Codex Code Review | 已審查 PR 最終提交 `6f96409`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/49#issuecomment-7576779321) |
+
+從 `poc/viya-cron/` 執行 `PYTHONPATH=src uv run --offline --locked python -m unittest discover -s tests -v` 可重跑。此版對 `TAIPEI_ARENA_202601_V2` 保留租用日期的原始數值。啟用 YYYYMMDD 覆寫前須核對原始 CAS 欄位證據並驗證實機往返。 [既有 Q1 實機基線](#sas-viya-cron-q1-cas-實機驗收)
+
+PR #49 於 2026-12-10 14:02:05（UTC+8）合併至 `main` 並關閉。合併提交為 `7fae412`，驗收 tag 為 `viya-cron-cas-mcp-normalization-v0.1.0`。 [PR #49](https://github.com/dawning-data-app/ollama-windows-poc/pull/49) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-normalization-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
