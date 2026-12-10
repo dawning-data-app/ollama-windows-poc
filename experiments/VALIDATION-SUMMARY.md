@@ -627,6 +627,19 @@ PR #50 於 2026-12-10 14:25:14（UTC+8）合併至 `main` 並關閉。合併提�
 
 PR #49 於 2026-12-10 14:02:05（UTC+8）合併至 `main` 並關閉。合併提交為 `7fae412`，驗收 tag 為 `viya-cron-cas-mcp-normalization-v0.1.0`。 [PR #49](https://github.com/dawning-data-app/ollama-windows-poc/pull/49) · [驗收 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-normalization-v0.1.0)
 
+## SAS Viya Cron CAS MCP 逐表唯讀驗收
+
+PR #51 新增顯式啟用的 MCP 驗收測試。清冊包含 Q1 固定表 `TAIPEI_ARENA_202601_V2`、1 月月表 `TAIPEI_ARENA_202601_V2_UTF8_BOM` 及 2–11 月月表。每張表先呼叫 `cas_table_exists`，確認存在時才呼叫一次 `read_cas_table`。工具分別記錄查詢耗時、回傳欄位與筆數、起訖日期的 JSON 型別與缺值，以及異常階段。結果存為 `results.md` 與 `evidence.json`。 [正式來源表驗收說明](../poc/viya-cron/README.md#手動驗收-q1q6-的正式-cas-來源表) · [驗收測試](../poc/viya-cron/tests/test_cas_mcp_table_verification.py)
+
+| 驗收項目 | 結果與證據 |
+| --- | --- |
+| 逐表查核與報告 | 四項合成案例通過。核對 12 表順序與工具呼叫次數、缺表及錯誤後續跑、空表、欄位相容性、日期 JSON 型別與缺值，以及報告去敏。 |
+| 鎖檔與離線回歸 | 合併提交 `5b78d74` 在 macOS arm64、CPython `3.12.12` 通過 `uv lock --offline --check`。完整離線回歸共 256 項，254 項通過，兩項實機測試按設定跳過。 |
+| Codex Code Review | 已審查 PR 最終提交 `3f569a4`，回報未發現重大問題。 [審查結果](https://github.com/dawning-data-app/ollama-windows-poc/pull/51#issuecomment-7577544123) |
+| 正式 MCP／CAS | 12 張候選表的實機結果待在核准的 MCP 服務主機驗收。 |
+
+PR #51 於 2026-12-10 14:34:49（UTC+8）合併至 `main` 並關閉。合併提交 `5b78d74` 標記為 `viya-cron-cas-mcp-table-verification-v0.1.0`。 [PR #51](https://github.com/dawning-data-app/ollama-windows-poc/pull/51) · [驗收工具 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-table-verification-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
