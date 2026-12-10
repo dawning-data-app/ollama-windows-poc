@@ -128,6 +128,9 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
         async with self._client() as client:
             tools = (await client.list_tools()).tools
             self.assertEqual([tool.name for tool in tools], [_READ_TOOL, _EXISTS_TOOL])
+            for phrase in ("YYYY-MM-DD", "HH:MM:SS[.ffffff]", "YYYY-MM-DDTHH:MM:SS.fffffffff",
+                           "null", "unknown meaning", "entire read"):
+                self.assertIn(phrase, tools[0].description)
             for tool in tools:
                 self.assertEqual(tool.inputSchema["required"], ["table_name"])
                 self.assertEqual(tool.inputSchema["properties"]["table_name"]["type"], "string")
@@ -153,6 +156,21 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
             "table.fetch", "session.endsession",
         ])
         self.sessions[0].close.assert_called_once_with()
+
+    async def test_loopback_preserves_large_integer_and_rejects_infinity(self) -> None:
+        exact = 9223372036854775806
+        self.tables[_TABLE] = DataFrame({"id": [exact], "value": [1.2345678901234567]})
+        async with self._client() as client:
+            self._assert_tool_result(await client.call_tool(_READ_TOOL, _REQUEST), {
+                "table_name": _TABLE, "columns": ["id", "value"],
+                "rows": [{"id": exact, "value": 1.2345678901234567}],
+            })
+            self.tables[_TABLE]["value"] = [float("inf")]
+            self._assert_tool_error(await client.call_tool(_READ_TOOL, _REQUEST))
+        self.assertEqual([call.args[0] for call in self.sessions[-1].retrieve.call_args_list], [
+            "table.fetch", "session.endsession",
+        ])
+        self.sessions[-1].close.assert_called_once_with()
 
     async def test_empty_named_table_keeps_its_observed_columns(self) -> None:
         async with self._client() as client:
@@ -230,10 +248,10 @@ class MCPServerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(session.retrieve.call_args.args, ("session.endsession",))
                     session.close.assert_called_once_with()
 
-    async def test_sanitizes_a_serialization_failure_and_cleans_up(self) -> None:
+    async def test_sanitizes_an_unsupported_value_and_cleans_up(self) -> None:
+        self.tables[_TABLE]["private"] = [_BACKEND_DETAIL.encode(), b"other"]
         async with self._client() as client:
-            with patch.object(DataFrame, "to_json", side_effect=ValueError(_BACKEND_DETAIL)):
-                self._assert_tool_error(await client.call_tool(_READ_TOOL, _REQUEST))
+            self._assert_tool_error(await client.call_tool(_READ_TOOL, _REQUEST))
         session = self.sessions[-1]
         self.assertEqual(session.retrieve.call_args.args, ("session.endsession",))
         session.close.assert_called_once_with()
