@@ -671,6 +671,8 @@ PR #51 於 2026-12-10 14:34:49（UTC+8）合併至 `main` 並關閉。合併提�
 
 後續預檢曾在建立 CAS session 時收到 HTTP `401`。再次預檢可建立 session 並執行唯讀查詢，但結束時收到 `ConnectionError`，清理未確認。最後查核的清冊與詳情均可讀，帳號下有一個可見 session，其最近動作時間與預檢接近，仍缺少可比對的識別證據，動作歷史查詢回 HTTP `403`。保留該 session，收尾查核未再送題。60 秒診斷未完成，正式驗收維持原判定。
 
+PR #52 於 2026-12-14 15:27:53（UTC+8）合併至 `main` 並關閉。合併提交為 `ab76e3e`，驗收紀錄 tag 為 `viya-cron-cas-date-e2e-v0.1.0`。 [PR #52](https://github.com/dawning-data-app/ollama-windows-poc/pull/52) · [驗收紀錄 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-date-e2e-v0.1.0)
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |

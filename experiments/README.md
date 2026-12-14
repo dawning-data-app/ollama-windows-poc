@@ -109,4 +109,4 @@ PR #50 已將 MacBook 六題 CAS 實機基準記錄合併至 `main`。實測版�
 
 PR #51 已將 Q1–Q6 的 CAS MCP 逐表唯讀驗收工具合併至 `main`。工具先查 12 張候選表是否存在，再各讀一次確認存在的表，輸出去敏的欄位、筆數、日期型別及異常摘要。合併提交 `5b78d74` 通過鎖檔檢查，離線回歸 254 項通過、2 項實機測試按設定跳過。工具版本標記為 `viya-cron-cas-mcp-table-verification-v0.1.0`。正式環境的 12 表結果仍待驗收。 [逐表唯讀驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-cas-mcp-逐表唯讀驗收) · [PR #51](https://github.com/dawning-data-app/ollama-windows-poc/pull/51)
 
-2026-12-11 以 `e4a162d` 完成上游 CAS 日期修正後的 macOS 本機驗收。Q1 的 SAS 日數經 MCP 正確回傳 ISO 日期字串。正式 30 秒驗收 4／6，Q2、Q3 逾時，60 秒本機診斷停在 CAS session 清理查核。 [日期修正後驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1q6-cas-日期修正後驗收)
+PR #52 已合併至 `main` 並關閉，記錄 `e4a162d` 在上游 CAS 日期修正後的 macOS 本機驗收。Q1 的 SAS 日數經 MCP 正確回傳 ISO 日期字串。正式 30 秒驗收 4／6，Q2、Q3 逾時，60 秒本機診斷停在 CAS session 清理查核。合併提交為 `ab76e3e`，驗收紀錄標記為 `viya-cron-cas-date-e2e-v0.1.0`。 [日期修正後驗收摘要](VALIDATION-SUMMARY.md#sas-viya-cron-q1q6-cas-日期修正後驗收) · [PR #52](https://github.com/dawning-data-app/ollama-windows-poc/pull/52) · [驗收紀錄 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-date-e2e-v0.1.0)
