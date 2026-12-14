@@ -640,6 +640,37 @@ PR #51 新增顯式啟用的 MCP 驗收測試。清冊包含 Q1 固定表 `TAIPE
 
 PR #51 於 2026-12-10 14:34:49（UTC+8）合併至 `main` 並關閉。合併提交 `5b78d74` 標記為 `viya-cron-cas-mcp-table-verification-v0.1.0`。 [PR #51](https://github.com/dawning-data-app/ollama-windows-poc/pull/51) · [驗收工具 tag](https://github.com/dawning-data-app/ollama-windows-poc/tree/viya-cron-cas-mcp-table-verification-v0.1.0)
 
+## SAS Viya Cron Q1–Q6 CAS 日期修正後驗收
+
+2026-12-11 在 macOS 以 `e4a162d` 驗收上游日期修正後的來源表。沿用本機 loopback 上的 Viya Client 和 Windows LLM 作答服務，透過唯讀 MCP 查詢真實 CAS，使用 OpenCode `1.19.5`、Ollama `0.31.1` 與 `qwen3.5:9b`。Client、MCP 單次呼叫與 OpenCode 的時限分別為 30、5、120 秒。先驗 Q1，再以同版逐題續驗 Q2–Q6。 [HTTP 作答契約](../poc/viya-cron/src/viya_cron/windows_llm/presentation/http-contract.md) · [MacBook 實機基準](#sas-viya-cron-q1q6-macbook-cas-實機基準)
+
+### 日期表示
+
+| 證據層 | Q1 起訖日期 |
+| --- | --- |
+| CAS 欄位與同次 Fetch | 固定表 `TAIPEI_ARENA_202601_V2`。兩欄的 `ColumnInfo` type 為 `double`、format 為 `YYMMDD`。同次 Fetch 的 schema 為 `double / YYMMDD10.`，命中第 2 列的原值為 SAS 日數 `24111`、`24117`。 |
+| SWAT | `SASDataFrame.colinfo` 保留 `double / YYMMDD10.`，命中列的兩個 Python 值均為 `datetime.date`。 |
+| MCP 與作答 | MCP 回 JSON 字串 `"2026-01-05"`、`"2026-01-11"`，與服務端判定及 Client 繁中結論一致。Q2–Q5 同次讀到的月表日期均為 ISO 字串。 |
+
+### 30 秒 Client 驗收
+
+| 題號 | Client 結果 | 同次來源核對與判定 |
+| --- | --- | --- |
+| Q1 | `200 / Answered`，24.519 秒 | 通過。命中固定表第 2 列，廠商、活動類型與租期相符。 |
+| Q2 | 逾時，30.035 秒 | 未通過。7、8 月兩張表均可讀。服務端於 31.265 秒完成判定，7/25–7/31 七天、8/1–8/3 三天，共十天。Client 未收到答案。 |
+| Q3 | 逾時，30.008 秒 | 未通過。服務端於 47.844 秒完成判定，1–10 月共 56 筆。娛樂 33、集會 11、體育 9、藝文 3，10 月以 8 筆居首。Client 未收到答案。 |
+| Q4 | `200 / Answered`，12.797 秒 | 通過。8/9、8/10 各有兩筆租用紀錄重疊，日期、筆數及活動名稱與同次 8 月表相符。 |
+| Q5 | `200 / Answered`，15.280 秒 | 通過。7/6–7/12、7/21–7/24 共 11 天無租用紀錄，可租性待確認。 |
+| Q6 | `200 / Indeterminate`，28.615 秒 | 通過。同次確認 1–10 月表存在、11 月缺表，服務端判定 `insufficient_coverage`。Client 收到結論，11/14–11/15 的租用紀錄與可租性均未知。 |
+
+整輪為 4／6，未通過。Q2 的 4 次 MCP 呼叫累計 8.209 秒，OpenCode 段 23.008 秒。Q3 的 20 次 MCP 呼叫累計 39.718 秒，其中 CAS session 開啟累計 28.196 秒。Q6 的 11 次存在性查詢累計 21.219 秒，零次全讀。Q1 與其欄位預檢的 2 個 CAS session 及 1 個 OpenCode session 均確認清理。Q2–Q6 的 39 個 CAS session 及 5 個 OpenCode session 亦確認清理。
+
+### 60 秒本機診斷與清理停點
+
+另以本機 Client 60 秒設定診斷，MCP 單次維持 5 秒。Q2 在 21.821 秒收到 `200 / Indeterminate`，服務端原因為 `query_failed`。7 月表的首次存在性查詢在 0.385 秒回錯，CAS 連線建立失敗，未觸及 MCP 或 Client 時限。OpenCode session 已確認清理，CAS session 清理未確認，Q3 未送出。
+
+後續預檢曾在建立 CAS session 時收到 HTTP `401`。再次預檢可建立 session 並執行唯讀查詢，但結束時收到 `ConnectionError`，清理未確認。最後查核的清冊與詳情均可讀，帳號下有一個可見 session，其最近動作時間與預檢接近，仍缺少可比對的識別證據，動作歷史查詢回 HTTP `403`。保留該 session，收尾查核未再送題。60 秒診斷未完成，正式驗收維持原判定。
+
 ## Local Excel POC
 
 | 實驗 | 已確認的結果與限制 |
